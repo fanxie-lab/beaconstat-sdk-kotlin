@@ -53,7 +53,17 @@ internal class ExecutorCoreScheduler : CoreScheduler {
     }
 }
 
-internal class CoreFiles(val identity: File, val queue: File, val token: File)
+/**
+ * The SDK's files, resolved on first use. `Context.filesDir`/`noBackupFilesDir` create their directory,
+ * so production passes lambdas that the core thread evaluates, never the caller of `configure`.
+ */
+internal class CoreFiles(identity: () -> File, queue: () -> File, token: () -> File) {
+    constructor(identity: File, queue: File, token: File) : this({ identity }, { queue }, { token })
+
+    val identity: File by lazy(identity)
+    val queue: File by lazy(queue)
+    val token: File by lazy(token)
+}
 
 /** The wire `environment`: [stable] once per configure, [perSession] at configure and each foreground. */
 internal interface EnvironmentSource {
@@ -86,7 +96,7 @@ internal class CoreDeps(
             val collector by lazy { EnvironmentCollector(app, run) }
             return CoreDeps(
                 context = app,
-                files = CoreFiles(StoragePaths.identity(app), StoragePaths.queue(app), StoragePaths.token(app)),
+                files = CoreFiles({ StoragePaths.identity(app) }, { StoragePaths.queue(app) }, { StoragePaths.token(app) }),
                 clock = Clock(),
                 random = { ThreadLocalRandom.current().nextDouble() },
                 scheduler = ExecutorCoreScheduler(),

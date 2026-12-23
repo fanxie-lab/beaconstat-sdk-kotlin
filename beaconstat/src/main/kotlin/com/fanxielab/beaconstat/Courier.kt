@@ -10,8 +10,9 @@ import java.net.URL
 internal class Courier(
     private val core: BeaconstatCore,
     private val deps: CoreDeps,
-    private val tokenStore: TokenStore,
+    tokenStoreLazy: Lazy<TokenStore>,
 ) {
+    private val tokenStore by tokenStoreLazy
     private val logger get() = core.logger
     private val clock = deps.clock
 

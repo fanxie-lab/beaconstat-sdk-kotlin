@@ -52,8 +52,9 @@ internal class CoreConfig(
  */
 internal class BeaconstatCore(private val deps: CoreDeps) {
     private val clock = deps.clock
-    private val identityStore = IdentityStore(deps.files.identity)
-    private val tokenStore = TokenStore(deps.files.token)
+    // Lazy: resolving the storage paths touches the disk, so it happens on the core thread, not the caller's.
+    private val identityStore by lazy { IdentityStore(deps.files.identity) }
+    private val tokenStore = lazy { TokenStore(deps.files.token) }
 
     private val consentLock = Any()
     @Volatile private var optedOut = false

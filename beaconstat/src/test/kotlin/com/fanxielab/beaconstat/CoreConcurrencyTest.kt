@@ -111,4 +111,24 @@ class CoreConcurrencyTest {
         assertEquals(ids.size, ids.toSet().size)
         assertEquals(400, ids.size)
     }
+
+    /** Final review M2: building the core and configuring it resolve no storage path on the caller's thread. */
+    @Test fun storagePathsAreResolvedOnTheCoreThreadOnly() {
+        val resolvedOn = CopyOnWriteArrayList<String>()
+        fun tracked(f: java.io.File): () -> java.io.File = { resolvedOn.add(Thread.currentThread().name); f }
+        val base = h.deps()
+        val deps = CoreDeps(
+            context = base.context,
+            files = CoreFiles(tracked(h.identityFile), tracked(h.queueFile), tracked(h.tokenFile)),
+            clock = base.clock, random = base.random, scheduler = base.scheduler, environment = base.environment,
+            runContext = base.runContext, lifecycle = base.lifecycle, network = base.network,
+            logOutput = base.logOutput, isMainProcess = true, packageName = base.packageName,
+        )
+        val core = BeaconstatCore(deps)
+        core.configure(PK, SECRET, h.options())
+        h.awaitIdle()
+        assertEquals(3, resolvedOn.size) // each path once
+        assertTrue(resolvedOn.all { it == "test-core" })
+        assertEquals(listOf("_bcs.session_started", "_bcs.install_detected"), h.sentNames())
+    }
 }
