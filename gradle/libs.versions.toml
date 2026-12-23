@@ -9,6 +9,7 @@ robolectric = "4.17"
 androidxTestCore = "1.7.0"
 # okhttp 5.x (Kiveo uses 5.5.0) requires compileSdk 37 via AAR metadata; the SDK compiles against 36, so test-only mockwebserver stays on 4.x (plain JVM jars).
 okhttp = "4.12.0"
+mavenPublish = "0.37.0"
 
 [libraries]
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "kotlinxCoroutines" }
@@ -21,3 +22,5 @@ okhttp-mockwebserver = { group = "com.squareup.okhttp3", name = "mockwebserver",
 
 [plugins]
 android-library = { id = "com.android.library", version.ref = "agp" }
+android-application = { id = "com.android.application", version.ref = "agp" }
+maven-publish = { id = "com.vanniktech.maven.publish", version.ref = "mavenPublish" }

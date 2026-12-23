@@ -3,7 +3,6 @@ package com.fanxielab.beaconstat
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * BeaconStat analytics for Android. Every call is safe from any thread, returns immediately and never
@@ -12,7 +11,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 public object Beaconstat {
     private val lock = Any()
     @Volatile private var core: BeaconstatCore? = null
-    private val warnedUnconfigured = AtomicBoolean(false)
     private var pendingConsent: Boolean? = null // guarded by lock: an opt-out/in made before any core exists
 
     private fun coreFor(context: Context): BeaconstatCore = core ?: synchronized(lock) {
@@ -37,7 +35,6 @@ public object Beaconstat {
     internal fun resetForTest() {
         val old = synchronized(lock) { core.also { core = null; pendingConsent = null } }
         old?.close()
-        warnedUnconfigured.set(false)
         coreFactory = { BeaconstatCore(CoreDeps.create(it)) }
     }
 
@@ -62,16 +59,11 @@ public object Beaconstat {
         }
     }
 
-    /** Records a custom event. Null property values are skipped. Dropped before [configure] and while opted out. */
+    /** Records a custom event. Null property values are skipped. Dropped without a log line before [configure] and while opted out, as in Swift 1.3. */
     @JvmStatic
     @JvmOverloads
     public fun track(name: String, properties: Map<String, String?> = emptyMap()) {
-        val c = core
-        if (c == null) {
-            warnNotConfigured("track")
-            return
-        }
-        c.track(name, properties)
+        core?.track(name, properties)
     }
 
     /** Sends queued events now. */
@@ -220,11 +212,5 @@ public object Beaconstat {
             "_bcs.android.push_opened",
             mapOf("_bcs.android.push_category" to category, "_bcs.android.push_action_id" to actionId),
         )
-    }
-
-    private fun warnNotConfigured(call: String) {
-        if (warnedUnconfigured.compareAndSet(false, true)) {
-            Logger(false).warn("$call() called before configure() — dropped (this is logged once)")
-        }
     }
 }
