@@ -5,7 +5,11 @@ import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
-/** Writes `bytes` to a temp file beside `file`, fsyncs, then renames over it. False on any failure. */
+/**
+ * Writes `bytes` to `<name>.tmp` beside `file`, fsyncs, then renames over it. False on any failure.
+ * The temp path is fixed and overwritten by each write, so a process killed mid-write leaves at most
+ * that one file behind, never a growing set of orphans. Callers serialise writes to the same file.
+ */
 internal fun writeAtomically(file: File, bytes: ByteArray): Boolean = writeAtomicallyOrError(file, bytes) == null
 
 /** As [writeAtomically], but returns why the write failed (null on success). */
@@ -14,8 +18,8 @@ internal fun writeAtomicallyOrError(file: File, bytes: ByteArray): Exception? {
     return try {
         val dir = file.absoluteFile.parentFile ?: return java.io.IOException("no parent directory")
         if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) return java.io.IOException("could not create ${dir.name}")
-        tmp = File.createTempFile(file.name, ".tmp", dir)
-        FileOutputStream(tmp).use { out ->
+        tmp = File(dir, "${file.name}.tmp")
+        FileOutputStream(tmp, false).use { out ->
             out.write(bytes)
             out.fd.sync()
         }

@@ -75,6 +75,15 @@ class EventQueueDurabilityTest {
         assertThat(f.parentFile!!.list()!!.toList()).containsExactly("x.bin")
     }
 
+    @Test fun aTempFileLeftByAKilledWriteIsOverwrittenNotMultiplied() {
+        val f = tmp.root.resolve("d/x.bin")
+        f.parentFile!!.mkdirs()
+        f.parentFile!!.resolve("x.bin.tmp").writeBytes(ByteArray(1000) { 7 }) // a write killed before its rename
+        assertThat(writeAtomically(f, byteArrayOf(1))).isTrue()
+        assertThat(readOrNull(f)).isEqualTo(byteArrayOf(1))
+        assertThat(f.parentFile!!.list()!!.toList()).containsExactly("x.bin")
+    }
+
     @Test fun fromJsonTreatsBlankIdAsMissing() {
         val e = Event.fromJson("""{"id":"  ","name":"n","time":"t"}""")!!
         assertThat(e.id.trim()).isNotEmpty()
