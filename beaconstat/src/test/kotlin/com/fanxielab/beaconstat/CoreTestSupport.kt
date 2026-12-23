@@ -177,6 +177,7 @@ internal class CoreHarness(val dir: File) : Closeable {
 
     fun options(block: BeaconstatOptions.() -> Unit = {}): BeaconstatOptions = BeaconstatOptions().apply {
         endpoint = server.url("/").toString()
+        allowInsecureEndpoint = true
         debugLogging = true
         flushInterval = 30
         block()

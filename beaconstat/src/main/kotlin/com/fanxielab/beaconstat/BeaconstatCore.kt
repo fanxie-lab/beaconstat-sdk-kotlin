@@ -19,10 +19,17 @@ internal class CoreConfig(
     val sendEventIds: Boolean,
     val testMode: TestMode,
     val collectAccessibility: Boolean,
+    val allowInsecureEndpoint: Boolean = false,
+    /** One line per option that was clamped, logged at configure. */
+    val clampNotices: List<String> = emptyList(),
 ) {
-    constructor(publicKey: String, hmacSecret: String, o: BeaconstatOptions) : this(
-        publicKey, hmacSecret, o.endpoint, o.batchSize, o.flushInterval, o.flushOnBackground, o.sessionTimeout * 1000,
-        o.maxQueuedEvents, o.maxRetries, o.debugLogging, o.productVersion, o.sendEventIds, o.testMode, o.collectAccessibility,
+    constructor(publicKey: String, hmacSecret: String, options: BeaconstatOptions) : this(publicKey, hmacSecret, options.clamped())
+
+    private constructor(publicKey: String, hmacSecret: String, c: ClampedOptions) : this(
+        publicKey, hmacSecret, c.values.endpoint, c.values.batchSize, c.values.flushInterval, c.values.flushOnBackground,
+        c.values.sessionTimeout * 1000, c.values.maxQueuedEvents, c.values.maxRetries, c.values.debugLogging,
+        c.values.productVersion, c.values.sendEventIds, c.values.testMode, c.values.collectAccessibility,
+        c.values.allowInsecureEndpoint, c.notices,
     )
 }
 
@@ -147,12 +154,13 @@ internal class BeaconstatCore(private val deps: CoreDeps) {
             return
         }
         logger = Logger(c.debugLogging, deps.logOutput)
-        val url = try {
-            URL(c.endpoint)
-        } catch (_: Exception) {
-            logger.debug { "configure rejected: endpoint is not a valid URL" }
+        for (notice in c.clampNotices) logger.debug { "options: $notice" }
+        val problem = EndpointCheck.problem(c.endpoint, c.allowInsecureEndpoint)
+        if (problem != null) {
+            logger.warn("configure rejected: $problem — the SDK stays inert")
             return
         }
+        val url = URL(c.endpoint)
         val run = runContext ?: deps.runContext().also { runContext = it }
         val environment = LinkedHashMap(deps.environment.stable())
         environment.putAll(deps.environment.perSession(c.collectAccessibility))

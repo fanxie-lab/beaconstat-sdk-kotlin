@@ -1,0 +1,174 @@
+package com.fanxielab.beaconstat
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * BeaconStat analytics for Android. Every call is safe from any thread, returns immediately and never
+ * throws. Calls made before [configure] do nothing.
+ */
+public object Beaconstat {
+    private val lock = Any()
+    @Volatile private var core: BeaconstatCore? = null
+    private val warnedUnconfigured = AtomicBoolean(false)
+
+    /** Builds the core on first [configure]. Tests swap it for one with fake dependencies. */
+    internal var coreFactory: (Context) -> BeaconstatCore = { BeaconstatCore(CoreDeps.create(it)) }
+
+    internal fun resetForTest() {
+        synchronized(lock) { core = null }
+        warnedUnconfigured.set(false)
+        coreFactory = { BeaconstatCore(CoreDeps.create(it)) }
+    }
+
+    /**
+     * Starts the SDK. Keeps only `context.applicationContext`. Safe to call from `Application.onCreate`
+     * or later, on any thread; configuring again restarts with the new options. An endpoint that is not
+     * `https` (unless `allowInsecureEndpoint`) is rejected with one logged warning and the SDK stays inert.
+     */
+    @JvmStatic
+    @JvmOverloads
+    public fun configure(
+        context: Context,
+        publicKey: String,
+        hmacSecret: String,
+        options: BeaconstatOptions = BeaconstatOptions(),
+    ) {
+        try {
+            val c = core ?: synchronized(lock) {
+                core ?: coreFactory(context.applicationContext ?: context).also { core = it }
+            }
+            c.configure(publicKey, hmacSecret, options)
+        } catch (e: Throwable) {
+            if (e is VirtualMachineError) throw e
+            Logger(false).warn("configure failed (${e.javaClass.simpleName}) — the SDK stays inert")
+        }
+    }
+
+    /** Records a custom event. Null property values are skipped. Dropped before [configure] and while opted out. */
+    @JvmStatic
+    @JvmOverloads
+    public fun track(name: String, properties: Map<String, String?> = emptyMap()) {
+        val c = core
+        if (c == null) {
+            warnNotConfigured("track")
+            return
+        }
+        c.track(name, properties)
+    }
+
+    /** Sends queued events now. */
+    @JvmStatic
+    public fun flush() {
+        core?.flush()
+    }
+
+    /** Stops timers and observers; queued events stay on disk. [configure] brings the SDK back. */
+    @JvmStatic
+    public fun shutdown() {
+        core?.shutdown()
+    }
+
+    /**
+     * Stops all collection, deletes queued events and the local install id, and remembers the choice
+     * (also across restores from backup). Requires [configure] to have run in this process; before that
+     * the call has no effect, so call it after `configure`.
+     */
+    @JvmStatic
+    public fun optOut() {
+        core?.optOut()
+    }
+
+    /** Resumes collection after [optOut]. Requires [configure] to have run in this process. */
+    @JvmStatic
+    public fun optIn() {
+        core?.optIn()
+    }
+
+    /**
+     * Whether the user has opted out. A call to [optOut]/[optIn] is reflected immediately. The persisted
+     * choice from an earlier run is loaded on the SDK's own thread, because public calls never block on
+     * I/O, so this can read `false` for a few milliseconds after [configure] on a run where an opt-out
+     * is stored. Events are not collected in that window either way.
+     */
+    @JvmStatic
+    public val isOptedOut: Boolean
+        get() = core?.isOptedOut ?: false
+
+    /**
+     * Records that the app was opened from [uri]. Only the scheme and lowercase host are sent, never the
+     * path, query or fragment. [entryType] `null` (default) picks [EntryType.AppLink] for `http`/`https`
+     * and [EntryType.DeepLink] for any other scheme.
+     */
+    @JvmStatic
+    @JvmOverloads
+    public fun opened(uri: Uri, entryType: EntryType? = null) {
+        val c = core ?: return
+        val props = LinkedHashMap<String, String?>()
+        val scheme = try {
+            uri.scheme?.lowercase()
+        } catch (_: Exception) {
+            null
+        }
+        props["_bcs.android.entry_type"] = (entryType ?: if (scheme == "http" || scheme == "https") EntryType.AppLink else EntryType.DeepLink).wireValue
+        try {
+            props["_bcs.android.url_scheme"] = scheme
+            props["_bcs.android.url_host"] = uri.host?.lowercase()?.takeIf { it.isNotEmpty() }
+        } catch (_: Exception) {
+            // A malformed Uri still counts as an entry, without scheme or host.
+        }
+        c.emitReserved("_bcs.android.opened_from_link", props)
+    }
+
+    /** Like [opened] with `intent.data`. No effect without data. */
+    @JvmStatic
+    public fun opened(intent: Intent) {
+        val uri = try {
+            intent.data
+        } catch (_: Exception) {
+            null
+        } ?: return
+        opened(uri)
+    }
+
+    /** Records that the app was opened from the launcher shortcut with this [id]. */
+    @JvmStatic
+    public fun openedFromShortcut(id: String) {
+        core?.emitReserved("_bcs.android.opened_from_shortcut", mapOf("_bcs.android.shortcut_type" to id))
+    }
+
+    /** Records that the app was opened from a home-screen widget; [kind] names the widget. */
+    @JvmStatic
+    @JvmOverloads
+    public fun openedFromWidget(kind: String? = null) {
+        core?.emitReserved("_bcs.android.opened_from_widget", mapOf("_bcs.android.widget_kind" to kind))
+    }
+
+    /** Records a push or local notification the app received. Call it only if you want this tracked. */
+    @JvmStatic
+    @JvmOverloads
+    public fun pushReceived(category: String? = null, wasSilent: Boolean? = null) {
+        core?.emitReserved(
+            "_bcs.android.push_received",
+            mapOf("_bcs.android.push_category" to category, "_bcs.android.push_was_silent" to wasSilent?.toString()),
+        )
+    }
+
+    /** Records that the user opened the app from a notification, or tapped one of its actions. Call it only if you want this tracked. */
+    @JvmStatic
+    @JvmOverloads
+    public fun pushOpened(category: String? = null, actionId: String? = null) {
+        core?.emitReserved(
+            "_bcs.android.push_opened",
+            mapOf("_bcs.android.push_category" to category, "_bcs.android.push_action_id" to actionId),
+        )
+    }
+
+    private fun warnNotConfigured(call: String) {
+        if (warnedUnconfigured.compareAndSet(false, true)) {
+            Logger(false).warn("$call() called before configure() — dropped (this is logged once)")
+        }
+    }
+}
