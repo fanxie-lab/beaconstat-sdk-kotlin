@@ -107,6 +107,38 @@ class CoreHandshakeTest {
         assertFalse(h.lifecycle.started)
     }
 
+    /** Final review B4: a failed first save makes the run silent only until a later save succeeds. */
+    @Test fun aRunSilencedByAFailedIdentitySaveRecoversWhenALaterSaveSucceeds() {
+        val dir = h.identityFile.parentFile!!
+        dir.parentFile!!.mkdirs()
+        dir.writeText("not a directory") // identity.json cannot be written
+        val core = h.configured()
+        core.track("lost"); h.awaitIdle()
+        assertTrue(h.requests.isEmpty())
+        assertTrue(h.warnings.any { it.contains("no durable install id") })
+
+        dir.delete() // the disk recovers
+        core.configure(PK, SECRET, h.options()); h.awaitIdle()
+        core.track("kept"); core.flush(); h.awaitIdle()
+        assertEquals(1, h.handshakes().size)
+        assertTrue(h.sentNames().containsAll(listOf("_bcs.session_started", "_bcs.install_detected", "kept")))
+        assertFalse(h.sentNames().contains("lost"))
+        assertTrue(h.identityFile.isFile)
+    }
+
+    @Test fun aRunSilencedByAFailedIdentitySaveRecoversOnOptIn() {
+        val dir = h.identityFile.parentFile!!
+        dir.parentFile!!.mkdirs()
+        dir.writeText("not a directory")
+        val core = h.configured()
+        assertTrue(h.requests.isEmpty())
+
+        dir.delete()
+        core.optIn(); h.awaitIdle()
+        core.track("kept"); core.flush(); h.awaitIdle()
+        assertTrue(h.sentNames().contains("kept"))
+    }
+
     @Test fun anUnauthorizedHandshakeHaltsUntilConfigureRunsAgain() {
         h.handshakeResponse = { MockResponse().setResponseCode(401) }
         val core = h.configured()

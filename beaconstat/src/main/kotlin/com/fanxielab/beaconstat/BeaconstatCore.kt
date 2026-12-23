@@ -206,6 +206,9 @@ internal class BeaconstatCore(private val deps: CoreDeps) {
             goSilent()
             return
         }
+        // A save that failed earlier this run (disk full, say) and now succeeded ends the silence. An
+        // unreadable identity.json never gets here: ensureIdentity() keeps refusing it.
+        silent = false
         collecting = true
         courier.startFlushTimer(flushIntervalMillis(c))
         if (!observersStarted) {
