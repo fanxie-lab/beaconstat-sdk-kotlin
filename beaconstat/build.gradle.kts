@@ -5,6 +5,12 @@ plugins {
 
 kotlin {
     explicitApi()
+    // Compile with the current Kotlin, but emit metadata and depend on a stdlib that a host on Kotlin 2.0 can read.
+    coreLibrariesVersion = libs.versions.kotlinStdlib.get()
+    compilerOptions {
+        apiVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_0)
+        languageVersion.set(org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_0)
+    }
 }
 
 android {
@@ -32,7 +38,6 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
-    implementation(libs.kotlinx.coroutines.android)
     implementation(libs.androidx.lifecycle.process)
 
     testImplementation(libs.junit)

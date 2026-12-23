@@ -1,8 +1,11 @@
 [versions]
 agp = "9.4.1"
 kotlin = "2.4.20"
-lifecycle = "2.11.0"
-kotlinxCoroutines = "1.11.0"
+# The floor a host must have, not the newest: 2.1.0 is the first with LifecycleEventObserver (ProcessLifecycleOwner
+# itself is 2.0.0). Hosts resolve to their own newer lifecycle; the SDK forces no upgrade on them.
+lifecycle = "2.1.0"
+# The stdlib the AAR declares, matching the pinned API/language level 2.0 so hosts on Kotlin 2.0+ can consume it.
+kotlinStdlib = "2.0.21"
 junit = "4.13.2"
 truth = "1.4.5"
 robolectric = "4.17"
@@ -12,7 +15,6 @@ okhttp = "4.12.0"
 mavenPublish = "0.37.0"
 
 [libraries]
-kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "kotlinxCoroutines" }
 androidx-lifecycle-process = { group = "androidx.lifecycle", name = "lifecycle-process", version.ref = "lifecycle" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 truth = { group = "com.google.truth", name = "truth", version.ref = "truth" }

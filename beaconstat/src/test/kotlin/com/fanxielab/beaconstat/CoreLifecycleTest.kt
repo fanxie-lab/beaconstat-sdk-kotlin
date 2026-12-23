@@ -90,11 +90,12 @@ class CoreLifecycleTest {
 
     @Test fun processLifecycleSourceMapsStartAndStop() {
         val owner = object : LifecycleOwner {
-            val registry = LifecycleRegistry.createUnsafe(this)
-            override val lifecycle: Lifecycle get() = registry
+            // lifecycle 2.1.0 API (the SDK's floor): no createUnsafe, getLifecycle() is a Java method.
+            val registry = LifecycleRegistry(this)
+            override fun getLifecycle(): Lifecycle = registry
         }
         var fg = 0; var bg = 0
-        val source = ProcessLifecycleSource { owner.lifecycle }
+        val source = ProcessLifecycleSource { owner.getLifecycle() }
         source.start(onForeground = { fg++ }, onBackground = { bg++ })
         shadowOf(Looper.getMainLooper()).idle()
         owner.registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
