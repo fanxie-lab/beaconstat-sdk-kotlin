@@ -123,7 +123,7 @@ public object Beaconstat {
      */
     @JvmStatic
     public val isOptedOut: Boolean
-        get() = core?.isOptedOut ?: synchronized(lock) { pendingConsent } ?: false
+        get() = core?.isOptedOut ?: synchronized(lock) { core?.isOptedOut ?: pendingConsent } ?: false
 
     private fun setPending(optedOut: Boolean) {
         val first = synchronized(lock) {

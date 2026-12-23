@@ -102,4 +102,24 @@ class ConsentBeforeConfigureTest {
         // Posts, in order: the core's identity prime, the pending opt-out, then configure's own.
         assertEquals(listOf(false, false, true), visibleAtPost.take(3))
     }
+
+    /** Final review B6: a read that races the core's creation must not see the pending choice already cleared. */
+    @Test fun isOptedOutReadDuringCoreCreationSeesThePendingOptOut() {
+        Beaconstat.optOut()
+        var observed: Boolean? = null
+        var reader: Thread? = null
+        Beaconstat.coreFactory = { _ ->
+            // Runs under the facade's lock: the reader finds no core and waits for the lock, which it
+            // gets only after the pending choice has moved into the core and been cleared.
+            reader = Thread { observed = Beaconstat.isOptedOut }.also { it.start() }
+            val deadline = System.currentTimeMillis() + 5_000
+            while (reader!!.state != Thread.State.BLOCKED && System.currentTimeMillis() < deadline) Thread.sleep(1)
+            assertEquals(Thread.State.BLOCKED, reader!!.state)
+            h.newCore()
+        }
+        Beaconstat.configure(h.context, PK, SECRET, h.options())
+        reader!!.join(5_000)
+        h.awaitIdle()
+        assertEquals(true, observed)
+    }
 }
