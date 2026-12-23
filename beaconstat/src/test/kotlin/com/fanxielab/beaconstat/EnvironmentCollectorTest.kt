@@ -99,7 +99,7 @@ class EnvironmentCollectorTest {
         val p = collector().perSession(collectAccessibility = true)
         assertThat(p["accessibility.reduce_motion"]).isEqualTo("false")
         assertThat(p["accessibility.bold_text"]).isEqualTo("false")
-        assertThat(p["accessibility.preferred_content_size"]).isEqualTo("M")
+        assertThat(p["accessibility.preferred_content_size"]).isEqualTo("L")
     }
 
     @Test fun reduceMotionWhenAnimatorScaleIsZero() {
@@ -122,10 +122,19 @@ class EnvironmentCollectorTest {
 
     @Test fun fontScaleTokenTable() {
         val cases = listOf(
-            0.5f to "XS", 0.84f to "XS", 0.85f to "S", 0.94f to "S", 0.95f to "M", 1.0f to "M",
-            1.05f to "L", 1.14f to "L", 1.15f to "XL", 1.29f to "XL", 1.3f to "XXL", 1.49f to "XXL",
-            1.5f to "XXXL", 1.79f to "XXXL", 1.8f to "AX1", 1.99f to "AX1", 2.0f to "AX2", 2.2f to "AX3",
-            2.4f to "AX4", 2.6f to "AX5", 3.5f to "AX5",
+            0.74f to "XS",
+            0.75f to "S",
+            0.94f to "M",
+            0.95f to "L",
+            1.0f to "L",
+            1.05f to "XL",
+            1.15f to "XXL",
+            1.3f to "XXXL",
+            1.5f to "AX1",
+            1.7f to "AX2",
+            1.9f to "AX3",
+            2.1f to "AX4",
+            2.3f to "AX5",
         )
         for ((scale, token) in cases) {
             assertThat(EnvironmentCollector.contentSizeToken(scale)).isEqualTo(token)
@@ -136,6 +145,15 @@ class EnvironmentCollectorTest {
         val cfg = android.content.res.Configuration(app.resources.configuration)
         cfg.fontScale = 1.3f
         @Suppress("DEPRECATION") app.resources.updateConfiguration(cfg, app.resources.displayMetrics)
-        assertThat(collector().perSession(true)["accessibility.preferred_content_size"]).isEqualTo("XXL")
+        assertThat(collector().perSession(true)["accessibility.preferred_content_size"]).isEqualTo("XXXL")
+    }
+
+    @Test fun emulatorDecision() {
+        val gsi = RunContext.looksLikeEmulator("generic/aosp/gsi:14/x", "Pixel 8", "google", "tensor", "aosp_arm64")
+        assertThat(gsi).isFalse()
+        assertThat(RunContext.looksLikeEmulator("unknown", "Moto", "motorola", "qcom", "moto")).isFalse()
+        assertThat(RunContext.looksLikeEmulator("google/sdk_gphone64_arm64/x", "sdk_gphone64_arm64", "Google", "ranchu", "sdk_gphone64_arm64")).isTrue()
+        assertThat(RunContext.looksLikeEmulator("x", "Pixel", "google", "goldfish", "p")).isTrue()
+        assertThat(RunContext.looksLikeEmulator("x", "Pixel", "google", "tensor", "p", qemu = "1")).isTrue()
     }
 }

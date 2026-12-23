@@ -30,15 +30,32 @@ internal data class RunContext(val isDebuggable: Boolean, val isEmulator: Boolea
             null
         }
 
-        private fun looksLikeEmulator(): Boolean {
-            val fp = Build.FINGERPRINT.orEmpty()
-            return fp.startsWith("generic") || fp.startsWith("unknown") || fp.contains("emulator") ||
-                Build.MODEL.contains("Emulator") || Build.MODEL.contains("Android SDK built for") ||
-                Build.MODEL.contains("sdk_gphone") ||
-                Build.MANUFACTURER.contains("Genymotion") ||
-                Build.HARDWARE == "goldfish" || Build.HARDWARE == "ranchu" ||
-                Build.PRODUCT.contains("sdk_gphone") || Build.PRODUCT == "google_sdk"
+        private fun looksLikeEmulator(): Boolean = looksLikeEmulator(
+            Build.FINGERPRINT.orEmpty(), Build.MODEL.orEmpty(), Build.MANUFACTURER.orEmpty(),
+            Build.HARDWARE.orEmpty(), Build.PRODUCT.orEmpty(), qemuProp(),
+        )
+
+        private fun qemuProp(): String? = try {
+            Class.forName("android.os.SystemProperties").getMethod("get", String::class.java, String::class.java)
+                .invoke(null, "ro.kernel.qemu", "") as? String
+        } catch (_: Throwable) {
+            null
         }
+
+        /**
+         * Pure decision over the Build fields. A "generic"/"unknown" fingerprint alone is not enough
+         * (custom ROMs and GSI builds use it on real hardware); a stronger signal is required.
+         */
+        fun looksLikeEmulator(
+            fingerprint: String, model: String, manufacturer: String,
+            hardware: String, product: String, qemu: String? = null,
+        ): Boolean =
+            qemu == "1" ||
+                hardware == "goldfish" || hardware == "ranchu" ||
+                product.contains("sdk_gphone") || product == "google_sdk" || product.contains("emulator") ||
+                model.contains("Emulator") || model.contains("Android SDK built for") || model.contains("sdk_gphone") ||
+                manufacturer.contains("Genymotion") ||
+                fingerprint.contains("emulator")
     }
 }
 
@@ -119,31 +136,31 @@ internal class EnvironmentCollector(
          *
          * | fontScale | token |
          * |---|---|
-         * | < 0.85 | XS |
-         * | < 0.95 | S |
-         * | < 1.05 | M |
-         * | < 1.15 | L |
-         * | < 1.30 | XL |
-         * | < 1.50 | XXL |
-         * | < 1.80 | XXXL |
-         * | < 2.00 | AX1 |
-         * | < 2.20 | AX2 |
-         * | < 2.40 | AX3 |
-         * | < 2.60 | AX4 |
-         * | ≥ 2.60 | AX5 |
+         * | < 0.75 | XS |
+         * | < 0.85 | S |
+         * | < 0.95 | M |
+         * | < 1.05 | L |
+         * | < 1.15 | XL |
+         * | < 1.30 | XXL |
+         * | < 1.50 | XXXL |
+         * | < 1.70 | AX1 |
+         * | < 1.90 | AX2 |
+         * | < 2.10 | AX3 |
+         * | < 2.30 | AX4 |
+         * | ≥ 2.30 | AX5 |
          */
         fun contentSizeToken(fontScale: Float): String = when {
-            fontScale < 0.85f -> "XS"
-            fontScale < 0.95f -> "S"
-            fontScale < 1.05f -> "M"
-            fontScale < 1.15f -> "L"
-            fontScale < 1.3f -> "XL"
-            fontScale < 1.5f -> "XXL"
-            fontScale < 1.8f -> "XXXL"
-            fontScale < 2.0f -> "AX1"
-            fontScale < 2.2f -> "AX2"
-            fontScale < 2.4f -> "AX3"
-            fontScale < 2.6f -> "AX4"
+            fontScale < 0.75f -> "XS"
+            fontScale < 0.85f -> "S"
+            fontScale < 0.95f -> "M"
+            fontScale < 1.05f -> "L"
+            fontScale < 1.15f -> "XL"
+            fontScale < 1.3f -> "XXL"
+            fontScale < 1.5f -> "XXXL"
+            fontScale < 1.7f -> "AX1"
+            fontScale < 1.9f -> "AX2"
+            fontScale < 2.1f -> "AX3"
+            fontScale < 2.3f -> "AX4"
             else -> "AX5"
         }
     }
