@@ -216,11 +216,14 @@ internal class BeaconstatCore(private val deps: CoreDeps) {
             deps.network.start(::onNetworkAvailable)
             observersStarted = true
         }
-        // Launch events are enqueued BEFORE the handshake, so an offline launch keeps them on disk (Swift C1).
+        // The handshake is requested first so the launch events' own flushes wait for it: a batch signed
+        // before the server time is synced, or under a token from older credentials, would 401 and halt
+        // the run. The request runs off this thread, so the launch events are still enqueued before any
+        // answer arrives and an offline launch keeps them on disk (Swift C1).
+        courier.requestHandshake(force = true)
         startSessionIfNeeded()
         checkAppUpdate()
         emitInstallDetectedIfNeeded()
-        courier.requestHandshake(force = true)
     }
 
     private fun stopCollection() {

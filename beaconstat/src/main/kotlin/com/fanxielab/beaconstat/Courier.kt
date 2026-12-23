@@ -33,12 +33,17 @@ internal class Courier(
     private var batchByteBudget = MAX_BATCH_BYTES
     /** Bumped when credentials or identity change, so a late handshake answer for the old ones is ignored. */
     private var generation = 0
+    /** The key the stored token was obtained for, as far as this process knows. Survives `shutdown()`. */
+    private var lastPublicKey: String? = null
 
     fun configure(c: CoreConfig, url: URL, environment: Map<String, String>, routesToTest: Boolean, environmentType: String) {
         this.environment = environment
         // environment and productVersion share the request body with the events (Swift EventQueue.swift:32-34).
         val environmentBytes = JsonWriter.write(environment).toByteArray(Charsets.UTF_8).size
         batchByteBudget = maxOf(MIN_BATCH_BYTES, MAX_BATCH_BYTES - environmentBytes)
+        // A token belongs to the key it was issued for: a new key must not send under the old one's token.
+        if (lastPublicKey != null && lastPublicKey != c.publicKey) tokenStore.clear()
+        lastPublicKey = c.publicKey
         // Read back the token an earlier handshake persisted: an offline launch can still send (Swift C1).
         siteToken = tokenStore.get()
         stoppedForAuth = false // a reconfigure recovers from a 401
@@ -154,7 +159,13 @@ internal class Courier(
                     val status = (error as? HandshakeFailure.Other)?.status
                     val what = if (status != null) "status $status" else "no response"
                     logger.debug { "handshake failed ($what) — will retry on backoff, the periodic flush, reconnect, or the next batch" }
-                    scheduleRetry(retryAfterSeconds = null) // Retry-After is not honoured for handshakes
+                    if (siteToken != null) {
+                        // A token from an earlier run still works: send what waited for this handshake.
+                        // A failed send schedules its own retry.
+                        flush()
+                    } else {
+                        scheduleRetry(retryAfterSeconds = null) // Retry-After is not honoured for handshakes
+                    }
                 }
             }
         }
@@ -165,6 +176,8 @@ internal class Courier(
     /** Sends one batch (≤ 100 events, ≤ the byte budget). One in flight at a time. */
     fun flush() {
         if (flushing || stoppedForAuth || !core.isSendingAllowed()) return
+        // A handshake in flight is about to change the token or the clock skew; its success path flushes.
+        if (handshaking) return
         val c = core.config ?: return
         val t = transport ?: return
         val q = core.queueOrNull() ?: return
@@ -192,6 +205,7 @@ internal class Courier(
         val timestamp = clock.nowIso8601()
         val signature = Signer.sign(body, c.publicKey, c.hmacSecret, timestamp)
         val isTest = routesToTest
+        val gen = generation
         flushing = true
         deps.scheduler.io {
             val delivery = try {
@@ -203,6 +217,15 @@ internal class Courier(
                 flushing = false
                 // Opted out mid-flight: the purge already dropped this batch; nothing to acknowledge.
                 if (core.isOptedOut) return@post
+                if (gen != generation && delivery !is Delivery.Accepted) {
+                    // Sent under credentials or a token that no longer apply (a reconfigure or shutdown
+                    // came in meanwhile): the answer says nothing about the current ones, so a 401 must
+                    // not halt them. Put the events back for the current configuration to send.
+                    logger.debug { "a batch sent under the previous configuration was not accepted — requeueing it for the current one" }
+                    core.queueOrNull()?.release(ids)
+                    flush()
+                    return@post
+                }
                 handleDelivery(delivery, batch, ids)
             }
         }
