@@ -11,6 +11,8 @@ internal object JsonWriter {
     private fun append(sb: StringBuilder, value: Any?) {
         when (value) {
             is String -> appendString(sb, value)
+            is Boolean -> sb.append(value)
+            is Int, is Long -> sb.append(value.toString())
             is Map<*, *> -> {
                 sb.append('{')
                 var first = true
