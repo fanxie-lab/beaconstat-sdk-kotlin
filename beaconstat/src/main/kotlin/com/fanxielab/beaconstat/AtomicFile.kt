@@ -6,11 +6,14 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
 /** Writes `bytes` to a temp file beside `file`, fsyncs, then renames over it. False on any failure. */
-internal fun writeAtomically(file: File, bytes: ByteArray): Boolean {
+internal fun writeAtomically(file: File, bytes: ByteArray): Boolean = writeAtomicallyOrError(file, bytes) == null
+
+/** As [writeAtomically], but returns why the write failed (null on success). */
+internal fun writeAtomicallyOrError(file: File, bytes: ByteArray): Exception? {
     var tmp: File? = null
     return try {
-        val dir = file.absoluteFile.parentFile ?: return false
-        if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) return false
+        val dir = file.absoluteFile.parentFile ?: return java.io.IOException("no parent directory")
+        if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) return java.io.IOException("could not create ${dir.name}")
         tmp = File.createTempFile(file.name, ".tmp", dir)
         FileOutputStream(tmp).use { out ->
             out.write(bytes)
@@ -21,10 +24,10 @@ internal fun writeAtomically(file: File, bytes: ByteArray): Boolean {
         } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
             Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
         }
-        true
-    } catch (_: Exception) {
+        null
+    } catch (e: Exception) {
         tmp?.delete()
-        false
+        e
     }
 }
 

@@ -55,13 +55,15 @@ class EventQueueTest {
         assertThat(queue(f).pendingCount).isEqualTo(0)
     }
 
-    @Test fun unreadableWriteLogsOnceAndKeepsMemoryState() {
+    @Test fun failedWriteLogsEachFailureAndDurabilityNoticeOnceAndKeepsMemoryState() {
         val blocker = tmp.newFile("blocker")
         val sink = LogSink()
         val q = EventQueue(blocker.resolve("queue.json"), 500, sink.log)
         q.enqueue(ev("a"))
         q.enqueue(ev("b"))
         assertThat(q.pendingCount).isEqualTo(2)
-        assertThat(sink.lines.count { it.contains("queue_not_persisted") }).isEqualTo(1)
+        assertThat(sink.lines.count { it.contains("(reason: queue_not_persisted)") }).isEqualTo(2)
+        assertThat(sink.lines.first()).startsWith("1 queued event(s) could not be persisted: ")
+        assertThat(sink.lines.count { it == "the event queue is no longer durable — writes to disk are failing, so queued events will not survive termination" }).isEqualTo(1)
     }
 }

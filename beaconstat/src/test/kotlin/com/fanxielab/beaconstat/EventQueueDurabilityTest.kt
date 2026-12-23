@@ -34,7 +34,7 @@ class EventQueueDurabilityTest {
         val reloaded = queue(f, sink = sink)
         assertThat(reloaded.pendingCount).isEqualTo(0)
         assertThat(sink.lines).hasSize(1)
-        assertThat(sink.lines[0]).contains("queue_unreadable")
+        assertThat(sink.lines[0]).matches("queued events were unreadable \\(10 bytes\\) and have been discarded: .+ \\(reason: queue_unreadable\\)")
         val e = ev("c")
         reloaded.enqueue(e)
         assertThat(queue(f).checkout()).containsExactly(e)

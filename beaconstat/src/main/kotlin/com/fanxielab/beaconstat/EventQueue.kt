@@ -31,7 +31,7 @@ internal class EventQueue(
     init {
         val loaded = QueueFile.load(file)
         if (loaded.unreadable) {
-            log("queued events were unreadable and have been discarded (reason: queue_unreadable)")
+            log("queued events were unreadable (${loaded.bytes} bytes) and have been discarded: ${loaded.error} (reason: queue_unreadable)")
         }
         events = loaded.events.toMutableList()
     }
@@ -105,16 +105,18 @@ internal class EventQueue(
                 it2.remove(); overflow--; droppedProtected++
             }
         }
-        if (droppedOrdinary > 0) log("queue full - dropped $droppedOrdinary oldest event(s) (reason: queue_full)")
+        if (droppedOrdinary > 0) log("queue full — dropped $droppedOrdinary oldest event(s) (reason: queue_full)")
         if (droppedProtected > 0) {
-            log("queue full - dropped $droppedProtected oldest high-value event(s) (install/session/update); the queue holds nothing cheaper to drop, so raise maxQueuedEvents or flush more often (reason: queue_full)")
+            log("queue full — dropped $droppedProtected oldest high-value event(s) (install/session/update); the queue holds nothing cheaper to drop, so raise maxQueuedEvents or flush more often (reason: queue_full)")
         }
     }
 
     private fun persist() {
-        if (QueueFile.save(file, events) || reportedNotPersisted) return
+        val error = QueueFile.save(file, events) ?: return
+        log("${events.size} queued event(s) could not be persisted: ${error.message ?: error.javaClass.simpleName} (reason: queue_not_persisted)")
+        if (reportedNotPersisted) return
         reportedNotPersisted = true
-        log("the event queue is no longer durable - writes to disk are failing, so queued events will not survive termination (reason: queue_not_persisted)")
+        log("the event queue is no longer durable — writes to disk are failing, so queued events will not survive termination")
     }
 
     private companion object {
