@@ -6,6 +6,7 @@ import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import org.junit.Test
+import java.util.Locale
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -63,6 +64,31 @@ class EnvironmentCollectorTest {
         assertThat(s["locale"]).isEqualTo("en_US")
         assertThat(s["user_preference.language"]).isEqualTo("en")
         assertThat(s["user_preference.region"]).isEqualTo("US")
+    }
+
+    @Suppress("DEPRECATION") // the legacy codes are only reachable through the old constructors
+    @Test fun legacyLanguageCodesAreReportedInTheirModernFormAsOnIos() {
+        val he = EnvironmentCollector.localeKeys(Locale("iw", "IL"))
+        assertThat(he["locale"]).isEqualTo("he_IL")
+        assertThat(he["user_preference.language"]).isEqualTo("he")
+        assertThat(he["user_preference.region"]).isEqualTo("IL")
+        val id = EnvironmentCollector.localeKeys(Locale("in", "ID"))
+        assertThat(id["locale"]).isEqualTo("id_ID")
+        assertThat(id["user_preference.language"]).isEqualTo("id")
+        val yi = EnvironmentCollector.localeKeys(Locale("ji"))
+        assertThat(yi).containsExactly("locale", "yi", "user_preference.language", "yi")
+    }
+
+    @Test fun localeKeysForScriptsRegionsAndTheRootLocale() {
+        assertThat(EnvironmentCollector.localeKeys(Locale.forLanguageTag("zh-Hans-CN"))["locale"]).isEqualTo("zh-Hans_CN")
+        assertThat(EnvironmentCollector.localeKeys(Locale.forLanguageTag("es-419"))["user_preference.region"]).isEqualTo("419")
+        assertThat(EnvironmentCollector.localeKeys(Locale.ROOT)).isEmpty()
+    }
+
+    @Test @Config(qualifiers = "iw-rIL") fun aHebrewDeviceReportsHe() {
+        val s = collector().stable()
+        assertThat(s["locale"]).isEqualTo("he_IL")
+        assertThat(s["user_preference.language"]).isEqualTo("he")
     }
 
     @Test @Config(qualifiers = "ar-rEG-ldrtl") fun rtlLocaleReportsRtl() {
@@ -154,6 +180,7 @@ class EnvironmentCollectorTest {
         assertThat(RunContext.looksLikeEmulator("unknown", "Moto", "motorola", "qcom", "moto")).isFalse()
         assertThat(RunContext.looksLikeEmulator("google/sdk_gphone64_arm64/x", "sdk_gphone64_arm64", "Google", "ranchu", "sdk_gphone64_arm64")).isTrue()
         assertThat(RunContext.looksLikeEmulator("x", "Pixel", "google", "goldfish", "p")).isTrue()
-        assertThat(RunContext.looksLikeEmulator("x", "Pixel", "google", "tensor", "p", qemu = "1")).isTrue()
+        assertThat(RunContext.looksLikeEmulator("x", "Pixel", "google", "tensor", "sdk_phone64_x86_64_emulator")).isTrue()
+        assertThat(RunContext.looksLikeEmulator("x", "Pixel", "google", "tensor", "emulator64_arm64")).isTrue()
     }
 }

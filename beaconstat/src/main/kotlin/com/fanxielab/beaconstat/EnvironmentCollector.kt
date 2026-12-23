@@ -32,15 +32,8 @@ internal data class RunContext(val isDebuggable: Boolean, val isEmulator: Boolea
 
         private fun looksLikeEmulator(): Boolean = looksLikeEmulator(
             Build.FINGERPRINT.orEmpty(), Build.MODEL.orEmpty(), Build.MANUFACTURER.orEmpty(),
-            Build.HARDWARE.orEmpty(), Build.PRODUCT.orEmpty(), qemuProp(),
+            Build.HARDWARE.orEmpty(), Build.PRODUCT.orEmpty(),
         )
-
-        private fun qemuProp(): String? = try {
-            Class.forName("android.os.SystemProperties").getMethod("get", String::class.java, String::class.java)
-                .invoke(null, "ro.kernel.qemu", "") as? String
-        } catch (_: Throwable) {
-            null
-        }
 
         /**
          * Pure decision over the Build fields. A "generic"/"unknown" fingerprint alone is not enough
@@ -48,10 +41,9 @@ internal data class RunContext(val isDebuggable: Boolean, val isEmulator: Boolea
          */
         fun looksLikeEmulator(
             fingerprint: String, model: String, manufacturer: String,
-            hardware: String, product: String, qemu: String? = null,
+            hardware: String, product: String,
         ): Boolean =
-            qemu == "1" ||
-                hardware == "goldfish" || hardware == "ranchu" ||
+            hardware == "goldfish" || hardware == "ranchu" ||
                 product.contains("sdk_gphone") || product == "google_sdk" || product.contains("emulator") ||
                 model.contains("Emulator") || model.contains("Android SDK built for") || model.contains("sdk_gphone") ||
                 manufacturer.contains("Genymotion") ||
@@ -85,10 +77,7 @@ internal class EnvironmentCollector(
         appInfo(d)
 
         val config = context.resources.configuration
-        val locale = config.locales.get(0) ?: Locale.getDefault()
-        d["locale"] = locale.toString()
-        locale.language.takeIf { it.isNotEmpty() }?.let { d["user_preference.language"] = it }
-        locale.country.takeIf { it.isNotEmpty() }?.let { d["user_preference.region"] = it }
+        d.putAll(localeKeys(config.locales.get(0) ?: Locale.getDefault()))
         d["user_preference.layout_direction"] =
             if (config.layoutDirection == android.view.View.LAYOUT_DIRECTION_RTL) "rtl" else "ltr"
         d["timezone"] = TimeZone.getDefault().id
@@ -130,6 +119,30 @@ internal class EnvironmentCollector(
     }
 
     companion object {
+        /**
+         * `locale`, `user_preference.language` and `user_preference.region`, read from the BCP 47 tag so
+         * legacy ISO codes come out modern, as on iOS: Hebrew is `he` (not `iw`), Indonesian `id` (not
+         * `in`), Yiddish `yi` (not `ji`). `locale` keeps the Apple identifier shape: `en_US`, `zh-Hans_CN`.
+         */
+        fun localeKeys(locale: Locale): Map<String, String> {
+            val parts = locale.toLanguageTag().split('-')
+            val language = parts.first().lowercase(Locale.ROOT).takeIf { it.isNotEmpty() && it != "und" } ?: return emptyMap()
+            var i = 1
+            val script = parts.getOrNull(i)?.takeIf { it.length == 4 && it.all(Char::isLetter) }?.also { i++ }
+            val region = parts.getOrNull(i)
+                ?.takeIf { (it.length == 2 && it.all(Char::isLetter)) || (it.length == 3 && it.all(Char::isDigit)) }
+                ?.uppercase(Locale.ROOT)
+            val d = linkedMapOf<String, String>()
+            d["locale"] = buildString {
+                append(language)
+                script?.let { append('-').append(it) }
+                region?.let { append('_').append(it) }
+            }
+            d["user_preference.language"] = language
+            region?.let { d["user_preference.region"] = it }
+            return d
+        }
+
         /**
          * Maps `Configuration.fontScale` to the content-size tokens shared with Apple's
          * `accessibility.preferred_content_size`:
