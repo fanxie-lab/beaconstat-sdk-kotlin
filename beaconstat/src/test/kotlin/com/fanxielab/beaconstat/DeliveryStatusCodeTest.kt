@@ -27,19 +27,38 @@ class DeliveryStatusCodeTest {
     private fun status(code: Int) = send(MockResponse().setResponseCode(code))
 
     @Test fun twoXxIsAccepted() {
-        for (code in listOf(200, 201, 204, 299)) assertTrue("$code", status(code) is Delivery.Accepted)
-        val d = send(MockResponse().setResponseCode(202).setBody("""{"eventsQueued":1}"""))
-        assertEquals(1, (d as Delivery.Accepted).report!!.eventsQueued)
+        for (code in listOf(200, 201, 204, 299)) assertEquals("$code", code, (status(code) as Delivery.Accepted).status)
+        val d = send(MockResponse().setResponseCode(202).setBody("""{"eventsQueued":1}""")) as Delivery.Accepted
+        assertEquals(202, d.status)
+        assertEquals(1, d.report!!.eventsQueued)
+        assertEquals(
+            "ingest answered 200 instead of 202 \u2014 treating the batch as accepted; check for a captive portal or a proxy",
+            Transport.nonAcceptedStatusMessage(200),
+        )
     }
 
     @Test fun nonReportTwoXxIsAcceptedWithoutReport() {
         val d = send(MockResponse().setResponseCode(200).setHeader("Content-Type", "text/html").setBody("<html>portal</html>"))
-        assertEquals(Delivery.Accepted(null), d)
-        assertEquals(Delivery.Accepted(null), send(MockResponse().setResponseCode(202).setBody("<html>x</html>")))
+        assertEquals(Delivery.Accepted(200, null), d)
+        assertEquals(Delivery.Accepted(202, null), send(MockResponse().setResponseCode(202).setBody("<html>x</html>")))
     }
 
     @Test fun clientErrorsAreDropped() {
         for (code in listOf(400, 403, 404, 410, 422, 451)) assertEquals("$code", Delivery.Dropped(code), status(code))
+    }
+
+    @Test fun redirectsAreNotFollowedAndAreDropped() {
+        for (code in listOf(301, 302, 307)) {
+            val d = send(MockResponse().setResponseCode(code).setHeader("Location", server.url("/elsewhere").toString()))
+            assertEquals("$code", Delivery.Dropped(code), d)
+        }
+        assertEquals(3, server.requestCount) // Location never followed
+    }
+
+    @Test fun informationalAndNonHttpStatusesClassify() {
+        assertEquals(Delivery.Dropped(100), Transport.classify(100, "", null))
+        assertEquals(Delivery.Retry(null), Transport.classify(-1, "", null))
+        assertEquals(Delivery.Retry(null), Transport.classify(0, "", 5))
     }
 
     @Test fun payloadTooLargeShrinks() = assertEquals(Delivery.Shrink, status(413))

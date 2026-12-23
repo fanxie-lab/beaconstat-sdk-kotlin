@@ -15,7 +15,7 @@ internal data class HandshakeResponse(val siteToken: String, val serverTime: Str
 /** The delivery decision for one batch. Port of Swift's `HTTPStatusClassifier`. */
 internal sealed interface Delivery {
     /** 2xx. [report] is only present for a readable 202 body. */
-    data class Accepted(val report: IngestReport?) : Delivery
+    data class Accepted(val status: Int, val report: IngestReport?) : Delivery
 
     /** 4xx that resending cannot fix (400, 403, 404, 422, 451...), or an unexpected 1xx/3xx. */
     data class Dropped(val status: Int) : Delivery
@@ -28,6 +28,14 @@ internal sealed interface Delivery {
 
     /** 408, 429, 5xx, timeouts and I/O errors. */
     data class Retry(val retryAfterSeconds: Long?) : Delivery
+}
+
+/** Why a handshake failed. Swift's core halts on 401 and retries everything else. */
+internal sealed class HandshakeFailure(message: String, cause: Throwable? = null) : Exception(message, cause) {
+    class Unauthorized : HandshakeFailure("handshake answered 401")
+
+    /** [status] is null when there was no HTTP answer (I/O error, timeout, unreadable body). */
+    class Other(val status: Int?, cause: Throwable?) : HandshakeFailure("handshake failed (status=$status)", cause)
 }
 
 /**
@@ -55,24 +63,26 @@ internal class Transport(
         ).toByteArray(Charsets.UTF_8)
         return try {
             val response = post("v1/handshake", body, mapOf("x-api-key" to publicKey), readBody = { it == 200 })
-            if (response.status != 200) {
-                Result.failure(IOException("handshake answered ${response.status}"))
+            if (response.status == 401) {
+                Result.failure(HandshakeFailure.Unauthorized())
+            } else if (response.status != 200) {
+                Result.failure(HandshakeFailure.Other(response.status, null))
             } else {
                 val json = JSONObject(response.body)
                 val token = json.opt("siteToken") as? String
                 val time = json.opt("serverTime") as? String
                 if (token == null || time == null) {
-                    Result.failure(IOException("handshake response unreadable"))
+                    Result.failure(HandshakeFailure.Other(200, null))
                 } else {
                     Result.success(HandshakeResponse(token, time))
                 }
             }
         } catch (e: IOException) {
-            Result.failure(e)
+            Result.failure(HandshakeFailure.Other(null, e))
         } catch (e: JSONException) {
-            Result.failure(e)
+            Result.failure(HandshakeFailure.Other(200, e))
         } catch (e: RuntimeException) {
-            Result.failure(e)
+            Result.failure(HandshakeFailure.Other(null, e))
         }
     }
 
@@ -104,19 +114,28 @@ internal class Transport(
         } catch (_: RuntimeException) {
             return Delivery.Retry(null)
         }
-        return classify(response)
+        return classify(response.status, response.body, response.retryAfterSeconds)
     }
 
-    private fun classify(r: Response): Delivery = when (r.status) {
-        // The contract says 202; any other 2xx is accepted too (a portal's 200 must not loop).
-        in 200..299 -> Delivery.Accepted(if (r.status == 202) IngestReport.parse(r.body) else null)
-        401 -> Delivery.Unauthorized
-        413 -> Delivery.Shrink
-        408, 429 -> Delivery.Retry(r.retryAfterSeconds)
-        in 400..499 -> Delivery.Dropped(r.status)
-        in 500..599 -> Delivery.Retry(r.retryAfterSeconds)
-        // 1xx / unfollowed 3xx: not retried forever.
-        else -> Delivery.Dropped(r.status)
+    internal companion object {
+        /** Swift's log line for a 2xx that is not 202; the core logs it (Transport has no logger). */
+        fun nonAcceptedStatusMessage(status: Int): String =
+            "ingest answered $status instead of 202 \u2014 treating the batch as accepted; " +
+                "check for a captive portal or a proxy"
+
+        fun classify(status: Int, body: String, retryAfterSeconds: Long?): Delivery = when (status) {
+            // The contract says 202; any other 2xx is accepted too (a portal's 200 must not loop).
+            in 200..299 -> Delivery.Accepted(status, if (status == 202) IngestReport.parse(body) else null)
+            401 -> Delivery.Unauthorized
+            413 -> Delivery.Shrink
+            408, 429 -> Delivery.Retry(retryAfterSeconds)
+            in 400..499 -> Delivery.Dropped(status)
+            in 500..599 -> Delivery.Retry(retryAfterSeconds)
+            // Not an HTTP answer at all (HttpURLConnection reports -1): a network error.
+            in Int.MIN_VALUE..99 -> Delivery.Retry(null)
+            // 1xx-adjacent leftovers and 3xx (redirects are not followed): never retried forever.
+            else -> Delivery.Dropped(status)
+        }
     }
 
     private class Response(val status: Int, val body: String, val retryAfterSeconds: Long?)
@@ -133,6 +152,7 @@ internal class Transport(
             connection.connectTimeout = connectTimeoutMs
             connection.readTimeout = readTimeoutMs
             connection.useCaches = false
+            connection.instanceFollowRedirects = false
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/json")
             for ((k, v) in headers) connection.setRequestProperty(k, v)

@@ -35,14 +35,29 @@ class TransportTest {
     }
 
     @Test fun handshakeFailuresAreFailedResults() {
-        for (code in listOf(400, 401, 429, 500)) {
+        for (code in listOf(400, 429, 500)) {
             server.enqueue(MockResponse().setResponseCode(code))
-            assertTrue("$code", transport.handshake("pk", "f", "v", "production").isFailure)
+            val failure = transport.handshake("pk", "f", "v", "production").exceptionOrNull()
+            assertEquals(code, (failure as HandshakeFailure.Other).status)
         }
         server.enqueue(MockResponse().setBody("not json"))
         assertTrue(transport.handshake("pk", "f", "v", "production").isFailure)
         server.enqueue(MockResponse().setBody("""{"siteToken":"x"}"""))
         assertTrue(transport.handshake("pk", "f", "v", "production").isFailure)
+    }
+
+    @Test fun handshake401IsUnauthorized() {
+        server.enqueue(MockResponse().setResponseCode(401))
+        val failure = transport.handshake("pk", "f", "v", "production").exceptionOrNull()
+        assertTrue(failure is HandshakeFailure.Unauthorized)
+    }
+
+    @Test fun handshakeIoErrorIsOtherWithoutStatus() {
+        val t = Transport(server.url("/").toUrl())
+        server.shutdown()
+        val failure = t.handshake("pk", "f", "v", "production").exceptionOrNull() as HandshakeFailure.Other
+        assertEquals(null, failure.status)
+        assertTrue(failure.cause != null)
     }
 
     @Test fun batchGoesToEventsWithAllHeadersAndExactBytes() {
