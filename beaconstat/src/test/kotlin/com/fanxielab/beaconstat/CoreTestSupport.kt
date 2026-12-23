@@ -38,7 +38,10 @@ internal class TestScheduler : CoreScheduler {
         override fun cancel() { synchronized(lock) { timers.remove(this) } }
     }
 
+    @Volatile var onExecute: (() -> Unit)? = null
+
     override fun execute(task: Runnable) {
+        onExecute?.invoke()
         pending.incrementAndGet()
         core.execute { try { task.run() } finally { pending.decrementAndGet() } }
     }

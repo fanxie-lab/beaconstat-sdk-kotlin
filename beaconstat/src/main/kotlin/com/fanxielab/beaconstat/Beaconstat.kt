@@ -17,18 +17,22 @@ public object Beaconstat {
 
     private fun coreFor(context: Context): BeaconstatCore = core ?: synchronized(lock) {
         core ?: coreFactory(context.applicationContext ?: context).also { created ->
-            core = created
+            // Apply the pending choice BEFORE publishing the core: once `core` is visible other threads
+            // skip this lock, and their own optOut/optIn/configure must come after the pending one.
             when (pendingConsent) {
                 true -> created.optOut()
                 false -> created.optIn()
                 null -> Unit
             }
             pendingConsent = null
+            core = created
         }
     }
 
     /** Builds the core on first [configure]. Tests swap it for one with fake dependencies. */
     internal var coreFactory: (Context) -> BeaconstatCore = { BeaconstatCore(CoreDeps.create(it)) }
+
+    internal fun coreVisibleForTest(): Boolean = core != null
 
     internal fun resetForTest() {
         val old = synchronized(lock) { core.also { core = null; pendingConsent = null } }
@@ -99,12 +103,13 @@ public object Beaconstat {
     /** Like [optOut], and persists the choice immediately, before [configure]. */
     @JvmStatic
     public fun optOut(context: Context) {
-        guardedCall { coreFor(context).optOut() }
+        guardedCall("optOut") { coreFor(context).optOut() }
     }
 
     /**
-     * Resumes collection after [optOut]. Before [configure], cancels a pending opt-out made in this
-     * process; it does not undo an opt-out stored from an earlier run unless called with a `Context`.
+     * Resumes collection after [optOut]. Before [configure] it is held in memory and applied when
+     * [configure] runs. It is an explicit decision, so it also overrides an opt-out stored by an
+     * earlier run (as in the Swift SDK), and it cancels an earlier pending [optOut].
      */
     @JvmStatic
     public fun optIn() {
@@ -115,7 +120,7 @@ public object Beaconstat {
     /** Like [optIn], and persists the choice immediately, before [configure]. */
     @JvmStatic
     public fun optIn(context: Context) {
-        guardedCall { coreFor(context).optIn() }
+        guardedCall("optIn") { coreFor(context).optIn() }
     }
 
     /**
@@ -139,11 +144,12 @@ public object Beaconstat {
         }
     }
 
-    private inline fun guardedCall(block: () -> Unit) {
+    private inline fun guardedCall(call: String, block: () -> Unit) {
         try {
             block()
         } catch (e: Throwable) {
             if (e is VirtualMachineError) throw e
+            Logger(false).warn("$call failed (${e.javaClass.simpleName}) — ignored")
         }
     }
 
