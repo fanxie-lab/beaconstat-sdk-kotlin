@@ -57,14 +57,26 @@ internal fun Event.toJson(): String {
     return JsonWriter.write(m)
 }
 
-/** Parses a queue-file event; null when malformed. A missing `id` (older file) gets a fresh one. */
+/** Parses a queue-file event; null when malformed. A missing or blank `id` gets a fresh one. */
 internal fun Event.Companion.fromJson(json: String): Event? = try {
-    val o = JSONObject(json)
-    val props = o.optJSONObject("properties")?.let { p ->
-        p.keys().asSequence().associateWith { p.getString(it) }
+    fromJsonObject(JSONObject(json))
+} catch (_: Exception) {
+    null
+}
+
+/** As [fromJson]. Property values must be JSON strings; anything else rejects the event. */
+internal fun Event.Companion.fromJsonObject(o: JSONObject): Event? = try {
+    val props = if (o.has("properties")) {
+        val p = o.getJSONObject("properties")
+        p.keys().asSequence().associateWith { k ->
+            p.get(k) as? String ?: return null
+        }
+    } else {
+        null
     }
+    val id = (o.opt("id") as? String)?.takeIf { it.isNotBlank() }
     Event(
-        id = if (o.has("id")) o.getString("id") else UUID.randomUUID().toString().lowercase(),
+        id = id ?: UUID.randomUUID().toString().lowercase(),
         name = o.getString("name"),
         time = o.getString("time"),
         properties = if (props.isNullOrEmpty()) null else props,
