@@ -22,7 +22,7 @@ internal class EventQueue(
     maxEvents: Int,
     private val log: (String) -> Unit,
 ) {
-    private val maxEvents = maxOf(1, maxEvents)
+    private var maxEvents = maxOf(1, maxEvents) // guarded by lock
     private val lock = Any()
     private val events: MutableList<Event>
     private val inFlight = HashSet<String>()
@@ -32,6 +32,8 @@ internal class EventQueue(
         val loaded = QueueFile.load(file)
         if (loaded.unreadable) {
             log("queued events were unreadable (${loaded.bytes} bytes) and have been discarded: ${loaded.error} (reason: queue_unreadable)")
+        } else if (loaded.malformed > 0) {
+            log("${loaded.malformed} malformed queued event(s) could not be read and have been discarded; the other ${loaded.events.size} were kept (reason: queue_unreadable)")
         }
         events = loaded.events.toMutableList()
     }
@@ -45,9 +47,23 @@ internal class EventQueue(
             return EnqueueResult.Refused("event_too_large")
         }
         events.add(event)
-        evictIfOverCap()
+        evictIfOverCap("queue full")
         persist()
         EnqueueResult.Queued
+    }
+
+    /**
+     * Applies a new cap on reconfigure, in place, so the queue instance is never replaced while a send
+     * still holds a checked-out batch. Enforces the new cap now rather than at the next enqueue.
+     * Port of Swift's `setMaxQueued`.
+     */
+    fun setMaxEvents(newValue: Int) = synchronized(lock) {
+        val clamped = maxOf(1, newValue)
+        if (clamped == maxEvents) return@synchronized
+        maxEvents = clamped
+        if (events.size <= maxEvents) return@synchronized
+        evictIfOverCap("maxQueuedEvents lowered to $maxEvents")
+        persist()
     }
 
     /** Next batch of pending events; marks them in flight. Never empty while anything is pending. */
@@ -86,7 +102,7 @@ internal class EventQueue(
         persist()
     }
 
-    private fun evictIfOverCap() {
+    private fun evictIfOverCap(reason: String) {
         var overflow = events.size - maxEvents
         if (overflow <= 0) return
         var droppedOrdinary = 0
@@ -105,9 +121,9 @@ internal class EventQueue(
                 it2.remove(); overflow--; droppedProtected++
             }
         }
-        if (droppedOrdinary > 0) log("queue full — dropped $droppedOrdinary oldest event(s) (reason: queue_full)")
+        if (droppedOrdinary > 0) log("$reason — dropped $droppedOrdinary oldest event(s) (reason: queue_full)")
         if (droppedProtected > 0) {
-            log("queue full — dropped $droppedProtected oldest high-value event(s) (install/session/update); the queue holds nothing cheaper to drop, so raise maxQueuedEvents or flush more often (reason: queue_full)")
+            log("$reason — dropped $droppedProtected oldest high-value event(s) (install/session/update); the queue holds nothing cheaper to drop, so raise maxQueuedEvents or flush more often (reason: queue_full)")
         }
     }
 

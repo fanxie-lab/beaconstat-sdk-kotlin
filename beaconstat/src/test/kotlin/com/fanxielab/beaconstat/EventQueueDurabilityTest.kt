@@ -40,6 +40,26 @@ class EventQueueDurabilityTest {
         assertThat(queue(f).checkout()).containsExactly(e)
     }
 
+    @Test fun aPartlyMalformedFileKeepsTheGoodEventsAndSaysHowManyWereDiscarded() {
+        val f = file()
+        val good = ev("good")
+        f.writeText("""{"events":[${good.toJson()},{"name":1},"junk"],"version":1}""")
+        val sink = LogSink()
+        val q = queue(f, sink = sink)
+        assertThat(q.checkout()).containsExactly(good)
+        assertThat(sink.lines).containsExactly(
+            "2 malformed queued event(s) could not be read and have been discarded; the other 1 were kept (reason: queue_unreadable)",
+        )
+    }
+
+    @Test fun aFileWhoseEventsAreAllMalformedUsesTheWholeFileLine() {
+        val f = file()
+        f.writeText("""{"events":[{"name":1}],"version":1}""")
+        val sink = LogSink()
+        assertThat(queue(f, sink = sink).pendingCount).isEqualTo(0)
+        assertThat(sink.lines.single()).matches("queued events were unreadable \\(\\d+ bytes\\) and have been discarded: .+ \\(reason: queue_unreadable\\)")
+    }
+
     @Test fun missingFileIsSilentlyEmpty() {
         val sink = LogSink()
         assertThat(queue(file(), sink = sink).pendingCount).isEqualTo(0)

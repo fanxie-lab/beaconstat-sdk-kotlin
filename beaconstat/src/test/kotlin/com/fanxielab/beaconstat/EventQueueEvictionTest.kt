@@ -50,4 +50,29 @@ class EventQueueEvictionTest {
         q.release(listOf(a.id, b.id))
         assertThat(q.checkout()).containsExactly(a, b).inOrder()
     }
+
+    @Test fun loweringTheCapEvictsNowWithTheSwiftLineAndPersists() {
+        val sink = LogSink()
+        val f = file()
+        val q = queue(f, max = 10, sink = sink)
+        val events = (0 until 5).map { ev("e$it") }
+        events.forEach { q.enqueue(it) }
+        q.setMaxEvents(10) // unchanged: no-op
+        assertThat(sink.lines).isEmpty()
+        q.setMaxEvents(3)
+        assertThat(sink.lines).containsExactly("maxQueuedEvents lowered to 3 — dropped 2 oldest event(s) (reason: queue_full)")
+        assertThat(queue(f).checkout()).containsExactlyElementsIn(events.drop(2)).inOrder()
+        q.setMaxEvents(3) // unchanged again: nothing new
+        assertThat(sink.lines).hasSize(1)
+    }
+
+    @Test fun raisingTheCapEvictsNothing() {
+        val sink = LogSink()
+        val q = queue(file(), max = 2, sink = sink)
+        q.enqueue(ev("a")); q.enqueue(ev("b"))
+        q.setMaxEvents(5)
+        q.enqueue(ev("c")); q.enqueue(ev("d"))
+        assertThat(q.pendingCount).isEqualTo(4)
+        assertThat(sink.lines).isEmpty()
+    }
 }

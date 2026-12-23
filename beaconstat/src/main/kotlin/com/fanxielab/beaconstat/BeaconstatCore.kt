@@ -180,7 +180,8 @@ internal class BeaconstatCore(private val deps: CoreDeps) {
             routesToTest = TestModeResolver.routesToTest(c.testMode, run),
             environmentType = TestModeResolver.environmentType(c.testMode, run),
         )
-        if (queue == null) queue = EventQueue(deps.files.queue, c.maxQueuedEvents) { line -> logger.debug { line } }
+        // An existing queue takes the new cap in place: a batch may still be checked out of it.
+        queue?.setMaxEvents(c.maxQueuedEvents) ?: run { queue = EventQueue(deps.files.queue, c.maxQueuedEvents) { line -> logger.debug { line } } }
         sessions?.setTimeout(c.sessionTimeoutMillis) ?: run { sessions = SessionManager(clock, c.sessionTimeoutMillis) }
         if (optedOut) {
             // Belt and braces: drop anything a crash left between an opt-out's flag write and its purge.

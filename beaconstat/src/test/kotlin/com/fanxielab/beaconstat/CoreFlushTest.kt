@@ -212,4 +212,16 @@ class CoreFlushTest {
         assertTrue(h.batches().size >= 2)
         for (b in h.batches()) assertTrue(b.body.toByteArray().size <= 80 * 1024)
     }
+
+    /** Final review B2: a reconfigure that lowers maxQueuedEvents applies to the existing queue at once. */
+    @Test fun aReconfigureLoweringMaxQueuedEventsEvictsTheExistingQueueNow() {
+        h.handshakeResponse = { offline() }
+        val core = h.configured(h.options { batchSize = 100; maxQueuedEvents = 100 })
+        repeat(6) { core.track("e$it") }
+        h.awaitIdle()
+        assertEquals(8, h.queued().size) // session_started, install_detected, e0..e5
+        core.configure(PK, SECRET, h.options { batchSize = 1; maxQueuedEvents = 3 }); h.awaitIdle()
+        assertEquals(listOf("_bcs.session_started", "_bcs.install_detected", "e5"), h.queued().map { it.name })
+        assertTrue(h.logs.contains("maxQueuedEvents lowered to 3 — dropped 5 oldest event(s) (reason: queue_full)"))
+    }
 }
