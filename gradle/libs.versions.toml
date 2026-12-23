@@ -1,0 +1,23 @@
+[versions]
+agp = "9.4.1"
+kotlin = "2.4.20"
+lifecycle = "2.11.0"
+kotlinxCoroutines = "1.11.0"
+junit = "4.13.2"
+truth = "1.4.5"
+robolectric = "4.17"
+androidxTestCore = "1.7.0"
+# okhttp 5.x (Kiveo uses 5.5.0) requires compileSdk 37 via AAR metadata; the SDK compiles against 36, so test-only mockwebserver stays on 4.x (plain JVM jars).
+okhttp = "4.12.0"
+
+[libraries]
+kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "kotlinxCoroutines" }
+androidx-lifecycle-process = { group = "androidx.lifecycle", name = "lifecycle-process", version.ref = "lifecycle" }
+junit = { group = "junit", name = "junit", version.ref = "junit" }
+truth = { group = "com.google.truth", name = "truth", version.ref = "truth" }
+robolectric = { group = "org.robolectric", name = "robolectric", version.ref = "robolectric" }
+androidx-test-core = { group = "androidx.test", name = "core-ktx", version.ref = "androidxTestCore" }
+okhttp-mockwebserver = { group = "com.squareup.okhttp3", name = "mockwebserver", version.ref = "okhttp" }
+
+[plugins]
+android-library = { id = "com.android.library", version.ref = "agp" }
