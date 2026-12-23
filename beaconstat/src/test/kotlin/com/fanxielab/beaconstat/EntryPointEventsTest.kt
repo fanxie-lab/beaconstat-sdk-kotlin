@@ -110,6 +110,49 @@ class EntryPointEventsTest {
         assertEquals(mapOf("_bcs.android.push_action_id" to "snooze"), emitted("_bcs.android.push_opened").single().callerProps())
     }
 
+    @Test fun aShortcutIdCarryingATargetIsCutToItsLabel() {
+        Beaconstat.openedFromShortcut("openChat:user@example.com")
+        assertEquals(mapOf("_bcs.android.shortcut_type" to "openChat"), emitted("_bcs.android.opened_from_shortcut").single().callerProps())
+        assertFalse(h.allLogs().any { it.contains("example.com") })
+    }
+
+    @Test fun anUnsafeReservedValueDropsThePropertyNotTheEventAndLogsTheKeyOnly() {
+        Beaconstat.openedFromWidget("my widget \u00e9")
+        assertTrue(emitted("_bcs.android.opened_from_widget").single().callerProps().isEmpty())
+        assertTrue(h.logs.contains("dropping unsafe value for reserved key: _bcs.android.widget_kind (reason: unsafe_reserved_value)"))
+        assertFalse(h.allLogs().any { it.contains("my widget") })
+    }
+
+    @Test fun aReservedValueLongerThan64CharactersIsDropped() {
+        Beaconstat.pushOpened("a".repeat(65), "b".repeat(64))
+        assertEquals(mapOf("_bcs.android.push_action_id" to "b".repeat(64)), emitted("_bcs.android.push_opened").single().callerProps())
+        assertTrue(h.logs.contains("dropping unsafe value for reserved key: _bcs.android.push_category (reason: unsafe_reserved_value)"))
+    }
+
+    @Test fun aValidLabelIsKeptUnchanged() {
+        Beaconstat.pushReceived("com.example.Reminder_v2-x", null)
+        assertEquals(mapOf("_bcs.android.push_category" to "com.example.Reminder_v2-x"), emitted("_bcs.android.push_received").single().callerProps())
+        assertFalse(h.allLogs().any { it.contains("unsafe_reserved_value") })
+    }
+
+    @Test fun urlHostIsNotSanitised() {
+        Beaconstat.opened(Uri.parse("myapp://bücher.example/path"))
+        assertEquals("bücher.example", emitted("_bcs.android.opened_from_link").single().callerProps()["_bcs.android.url_host"])
+    }
+
+    @Test fun sanitizeRules() {
+        assertEquals("openChat", ReservedValue.sanitize("openChat:user@example.com"))
+        assertEquals("a", ReservedValue.sanitize("  a /b?c#d"))
+        assertEquals("x", ReservedValue.sanitize("x#frag"))
+        assertEquals(null, ReservedValue.sanitize(""))
+        assertEquals(null, ReservedValue.sanitize("   "))
+        assertEquals(null, ReservedValue.sanitize(":leading"))
+        assertEquals(null, ReservedValue.sanitize("has space"))
+        assertEquals(null, ReservedValue.sanitize("café"))
+        assertEquals(null, ReservedValue.sanitize("a".repeat(65)))
+        assertEquals("a".repeat(64), ReservedValue.sanitize("a".repeat(64)))
+    }
+
     @Test fun nothingIsEmittedWhileOptedOut() {
         Beaconstat.optOut(); h.awaitIdle()
         Beaconstat.openedFromWidget(); Beaconstat.openedFromShortcut("a")

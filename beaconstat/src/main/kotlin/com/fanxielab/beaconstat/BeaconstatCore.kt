@@ -315,7 +315,28 @@ internal class BeaconstatCore(private val deps: CoreDeps) {
     }
 
     private fun emitReservedOnCore(name: String, properties: Map<String, String?>) {
-        enqueueWithSession(name, cleanProperties(name, properties) { isReservedKeyAllowedOnEvent(name, it) })
+        enqueueWithSession(name, cleanProperties(name, sanitizeHostValues(properties)) { isReservedKeyAllowedOnEvent(name, it) })
+    }
+
+    /**
+     * Host-supplied values on reserved keys go through [ReservedValue.sanitize], so a shortcut id such as
+     * `openChat:user@example.com` cannot put PII or unbounded cardinality on a reserved dimension (Swift
+     * M2). Null values stay omitted; unsalvageable ones are dropped and logged by key only.
+     */
+    private fun sanitizeHostValues(properties: Map<String, String?>): Map<String, String?> {
+        if (properties.keys.none { it in ReservedValue.HOST_SUPPLIED_KEYS }) return properties
+        val out = LinkedHashMap(properties)
+        for (key in properties.keys.filter { it in ReservedValue.HOST_SUPPLIED_KEYS }.sorted()) {
+            val value = properties[key] ?: continue
+            val label = ReservedValue.sanitize(value)
+            if (label == null) {
+                out.remove(key)
+                logger.debug { "dropping unsafe value for reserved key: $key (reason: unsafe_reserved_value)" }
+            } else {
+                out[key] = label
+            }
+        }
+        return out
     }
 
     private fun cleanProperties(event: String, properties: Map<String, String?>, allowed: (String) -> Boolean): MutableMap<String, String> {

@@ -159,3 +159,36 @@ internal fun isReservedKeyAllowedOnEvent(eventName: String, key: String): Boolea
     if (key == SESSION_ID_KEY) return true
     return reservedKeysByEvent[eventName]?.contains(key) ?: false
 }
+
+/**
+ * Host-supplied scalars bound for reserved `_bcs.android.*` dimensions (shortcut ids, widget kinds,
+ * notification categories and action ids). Port of Swift's `ReservedValue`:
+ *
+ * 1. Cut at the first `:`, `/`, `?` or `#`, so a target encoded after the label never reaches the wire.
+ * 2. Trim surrounding whitespace.
+ * 3. Keep what is left only if it is a 1-64 character ASCII label of `A-Z a-z 0-9 . _ -`.
+ *
+ * Rejection drops the property, never the event. Not applied to `url_scheme`/`url_host`, which the SDK
+ * derives itself from the `Uri`.
+ */
+internal object ReservedValue {
+    const val MAX_LENGTH: Int = 64
+
+    /** The reserved keys whose values come from the host and so pass through [sanitize]. */
+    val HOST_SUPPLIED_KEYS: Set<String> = setOf(
+        "_bcs.android.shortcut_type",
+        "_bcs.android.widget_kind",
+        "_bcs.android.push_category",
+        "_bcs.android.push_action_id",
+    )
+
+    fun sanitize(raw: String): String? {
+        val cut = raw.indexOfFirst { it == ':' || it == '/' || it == '?' || it == '#' }
+        val label = (if (cut >= 0) raw.substring(0, cut) else raw).trim()
+        if (label.isEmpty() || label.length > MAX_LENGTH || !label.all(::isLabelChar)) return null
+        return label
+    }
+
+    private fun isLabelChar(c: Char): Boolean =
+        c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '.' || c == '_' || c == '-'
+}
