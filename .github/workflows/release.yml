@@ -8,6 +8,36 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check the tag matches the published version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          coords=$(sed -n 's/^ *coordinates("com.fanxielab", "beaconstat-android", "\([^"]*\)").*/\1/p' beaconstat/build.gradle.kts)
+          sdk=$(sed -n 's/^ *const val VERSION = "\([^"]*\)".*/\1/p' beaconstat/src/main/kotlin/com/fanxielab/beaconstat/BeaconstatVersion.kt)
+          echo "tag=$TAG coordinates=$coords BeaconstatVersion.VERSION=$sdk"
+          if [ -z "$coords" ] || [ -z "$sdk" ]; then
+            echo "::error::Could not read the version from build.gradle.kts or BeaconstatVersion.kt"
+            exit 1
+          fi
+          if [ "$TAG" != "$coords" ] || [ "$TAG" != "$sdk" ]; then
+            echo "::error::Tag $TAG does not match the coordinates version ($coords) and BeaconstatVersion.VERSION ($sdk). Bump both, commit, and tag that commit."
+            exit 1
+          fi
+      - name: Check the publishing secrets are set
+        env:
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          SIGNING_IN_MEMORY_KEY: ${{ secrets.SIGNING_IN_MEMORY_KEY }}
+          SIGNING_IN_MEMORY_KEY_PASSWORD: ${{ secrets.SIGNING_IN_MEMORY_KEY_PASSWORD }}
+        run: |
+          missing=""
+          for name in MAVEN_CENTRAL_USERNAME MAVEN_CENTRAL_PASSWORD SIGNING_IN_MEMORY_KEY SIGNING_IN_MEMORY_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secrets:$missing. Add them under Settings > Secrets and variables > Actions; an unsigned or unauthenticated upload is rejected by Maven Central."
+            exit 1
+          fi
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
