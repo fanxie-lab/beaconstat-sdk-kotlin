@@ -1,7 +1,7 @@
 # Beaconstat for Android
 
 Usage analytics for Android apps. Lightweight, offline-first, no third-party dependencies beyond the
-Kotlin standard library, kotlinx-coroutines and `androidx.lifecycle:lifecycle-process`.
+Kotlin standard library and `androidx.lifecycle:lifecycle-process`.
 
 This is the Android counterpart of the Swift SDK. It speaks the same wire contract with the same defaults,
 so an app that ships on both platforms reports into one BeaconStat project.
@@ -9,7 +9,10 @@ so an app that ships on both platforms reports into one BeaconStat project.
 ## Requirements
 
 - Android 10 (API 29) or newer
-- Kotlin or Java. The SDK compiles against API 36.
+- Kotlin or Java. The SDK compiles against API 36. Its Kotlin metadata and standard library dependency
+  target Kotlin 2.0, so a Kotlin host needs Kotlin 2.0 or newer.
+- `androidx.lifecycle:lifecycle-process` 2.1.0 or newer. The SDK declares that floor and nothing higher, so
+  your app's own lifecycle version wins.
 - The SDK runs in the app's main process only. A secondary process that calls it gets an inert instance and
   one warning line in Logcat.
 
@@ -23,6 +26,12 @@ dependencies {
 
 The SDK adds the `INTERNET` and `ACCESS_NETWORK_STATE` permissions to your manifest through manifest merging.
 It needs no ProGuard or R8 rules of its own (it ships empty consumer rules, because it uses no reflection).
+
+Foreground and background events come from `ProcessLifecycleOwner`, which is started by a manifest-merged
+provider (androidx.startup's `InitializationProvider` in lifecycle 2.4 and newer). If your manifest removes
+that provider, or the `ProcessLifecycleInitializer` entry under it, the SDK still tracks, but it sees no
+lifecycle: no `_bcs.android.app_backgrounded`, no flush on background, and no new session when the app comes
+back to the foreground after `sessionTimeout`.
 
 ## Quick start
 
@@ -73,6 +82,14 @@ dropped without a log line, as in Swift 1.3.
 
 `opened(uri)` picks the entry type itself when you do not pass one: `AppLink` for `http` and `https`,
 `DeepLink` for any other scheme. `opened(intent)` reads `intent.data` and does nothing when it is null.
+The host is sent as-is, lowercased, for custom schemes too (`myapp://reset-password` sends
+`reset-password`), so do not put tokens or other secrets in the host part of your links.
+
+The values you pass to `openedFromShortcut`, `openedFromWidget`, `pushReceived` (category) and
+`pushOpened` (category and action id) must be short labels. Each one is cut at the first `:`, `/`, `?` or
+`#`, trimmed, and kept only if what is left is 1 to 64 characters of `A-Z a-z 0-9 . _ -`. So
+`openChat:user@example.com` is sent as `openChat`. A value that fails the check is dropped (the event is
+still sent without it) and logged by key only, with reason `unsafe_reserved_value`.
 
 Curious what happens after `track()` returns? [ARCHITECTURE.md](ARCHITECTURE.md) walks the data flow,
 storage and flush triggers in a page.
@@ -148,8 +165,9 @@ A restored device with the same app version emits neither `install_detected` nor
 start a new session. A restored older identity file is read as data: an older last-seen version fires
 `app_updated`, and a restored opt-out still holds.
 
-If `identity.json` can be neither read nor written, the SDK stays silent for that run rather than register a
-fingerprint that would change on the next launch.
+If `identity.json` exists but cannot be read, the SDK stays silent for that run rather than register a
+fingerprint that would change on the next launch. If it cannot be written (a full disk, say), the SDK stays
+silent until a later `configure()` or `optIn()` manages to save it.
 
 ### Reinstall differs from iOS
 
@@ -195,7 +213,10 @@ across apps.
 - **The install id lasts as long as the backup chain, not the device.** It moves to a new phone with a
   backup restore or a device transfer (when your backup rules include it), and it can come back after a
   reinstall if Android restores the app's backup. State this in your own privacy policy.
-- **Link entry points record scheme and host only**, never the path, query or fragment.
+- **Link entry points record scheme and host only**, never the path, query or fragment. The host is not
+  filtered, so keep secrets out of it.
+- **Shortcut, widget and notification labels are sanitised** to a short ASCII label, so an id that encodes a
+  target (`openChat:user@example.com`) cannot put personal data on a reserved dimension.
 - **Push events** record only a category, an action id and a was-silent flag, never the body, title or
   extras. The API accepts none of them.
 - **`collectAccessibility` is off by default.** Turned on, it collects `accessibility.reduce_motion`,

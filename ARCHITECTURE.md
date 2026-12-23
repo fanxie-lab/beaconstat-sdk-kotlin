@@ -35,10 +35,12 @@ Beaconstat.track("feature_used")        callable from any thread
 ```
 
 `BeaconstatCore` is a plain class whose work runs on one confined single-thread executor, not on coroutines
-that can suspend. That is deliberate: a suspension point inside `select, encode, sign, checkout` would break
+that can suspend (the SDK does not depend on kotlinx-coroutines). That is deliberate: a suspension point inside `select, encode, sign, checkout` would break
 the atomicity that prevents a double send, and public calls must stay synchronous so a `FirebaseMessagingService`
 callback can use them. The core thread is the isolation domain. `Beaconstat.track` and the other public
-calls only read a volatile reference and post a block.
+calls only read a volatile reference and post a block. Even the storage paths are resolved lazily on the core
+thread, because `Context.filesDir` creates its directory: the first `configure` does no disk I/O on the
+caller's thread.
 
 ## Storage: three separate places
 
@@ -48,10 +50,12 @@ calls only read a volatile reference and post a block.
 | Queued events | `noBackupFilesDir/beaconstat/queue.json`, atomic writes | Survives a crash and a process kill. Never backed up, so a restore does not replay stale telemetry |
 | Site token | `noBackupFilesDir/beaconstat/token` | A bearer credential that costs one handshake to replace, so it never rides a backup |
 
-Every write goes to a temp file in the same directory and is renamed over the target, so a kill mid-write
-leaves the old file or the new one, never half of each. A file that is still truncated (an older build, a
-full disk) is handled as data: the queue loads empty with one log line, and an unreadable identity makes the
-run silent.
+Every write goes to a fixed `<name>.tmp` file in the same directory, is fsynced, and is renamed over the
+target, so a kill mid-write leaves the old file or the new one, never half of each. The temp path is the same
+every time and overwritten by the next write, so killed writes cannot pile up orphans. A file that is still truncated (an older build, a
+full disk) is handled as data: the queue loads empty with one log line (or, when only some events are
+malformed, keeps the rest and logs how many were discarded), and an unreadable identity makes the run silent.
+An identity that merely failed to save (a full disk) silences the run only until a later save succeeds.
 
 There is no Android Keystore. The install id is not secret, and Keystore keys do not survive a restore,
 which would defeat carrying identity over. The id never leaves the device raw, only as
@@ -95,7 +99,7 @@ in flight would block everything behind it.
 | `202` (or any 2xx) | Acknowledged and deleted. A non-202 2xx, such as a captive portal's `200 text/html`, is accepted with a warning so it cannot loop |
 | `400`, `403`, `404`, `422`, `451` and similar | Dropped. Resending cannot help, and keeping it would block every event behind it |
 | `413` | Halve the byte budget and retry the same events in smaller pieces. Dropped only once it cannot shrink further |
-| `401` | Requeued, then the SDK halts until `configure()` runs again |
+| `401` | Requeued, then the SDK halts until `configure()` runs again. A `401` for a batch sent under a previous configuration (a reconfigure came in while it was in flight) is requeued without halting |
 | `408`, `429`, `5xx`, offline | Requeued and retried on backoff |
 
 An event over 64 KB is refused at the door rather than parked at the head of the queue forever.
@@ -104,7 +108,8 @@ An event over 64 KB is refused at the door rather than parked at the head of the
 
 At the `maxQueuedEvents` cap (default 500), ordinary events go first, oldest first. `_bcs.install_detected`,
 `_bcs.session_started` and `_bcs.android.app_updated` are sacrificed only when nothing cheaper is left. In-flight
-events are never eviction candidates.
+events are never eviction candidates. A reconfigure that lowers `maxQueuedEvents` applies to the existing
+queue at once.
 
 ## Idempotency
 
@@ -118,9 +123,12 @@ resends the same ids with the same key on the next launch. The per-event `id` st
 
 `configure()` posts the fingerprint to `/v1/handshake` and gets a site token plus server time. The server time
 becomes a clock skew applied to event timestamps, so a device clock that is hours off does not get its events
-dropped as out of range. Launch events are enqueued before the call, not in its success branch, so an offline
-cold launch still records them. The handshake is retried from every flush trigger, and a token persisted by an
-earlier run is read back at `configure()`.
+dropped as out of range. The request goes out first and the launch events are enqueued while it is in flight,
+not in its success branch, so an offline cold launch still records them. No batch is sent while a handshake
+is in flight; its success sends what waited, so a launch batch is never signed with an unsynced clock (which
+the server would `401`). The handshake is retried from every flush trigger, and a token persisted by an
+earlier run is read back at `configure()`; if the handshake fails, that token is used to send. A token belongs
+to the public key it was issued for: a reconfigure with a different key deletes it.
 
 ## Signing
 
