@@ -222,7 +222,7 @@ internal class Courier(
                     // Sent under credentials or a token that no longer apply (a reconfigure or shutdown
                     // came in meanwhile): the answer says nothing about the current ones, so a 401 must
                     // not halt them. Put the events back for the current configuration to send.
-                    logger.debug { "a batch sent under the previous configuration was not accepted — requeueing it for the current one" }
+                    logger.debug { "a batch sent under the previous configuration was not accepted; requeueing it for the current one" }
                     core.queueOrNull()?.release(ids)
                     flush()
                     return@post
