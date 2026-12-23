@@ -119,6 +119,12 @@ internal class BeaconstatCore(private val deps: CoreDeps) {
         logger.debug { "shutdown — timers cancelled, monitors stopped" }
     }
 
+    /** Shuts down and stops the core's threads once queued work has run. The core is unusable afterwards. */
+    fun close() {
+        shutdown()
+        deps.scheduler.close()
+    }
+
     fun optOut() {
         synchronized(consentLock) { optedOut = true; consentSetByCaller = true }
         post {
@@ -158,6 +164,10 @@ internal class BeaconstatCore(private val deps: CoreDeps) {
         val problem = EndpointCheck.problem(c.endpoint, c.allowInsecureEndpoint)
         if (problem != null) {
             logger.warn("configure rejected: $problem — the SDK stays inert")
+            // A reconfigure must not leave the previous endpoint running.
+            stopCollection()
+            config = null
+            courier.reset()
             return
         }
         val url = URL(c.endpoint)

@@ -38,6 +38,8 @@ public class JavaInteropTest {
         Beaconstat.flush();
         Beaconstat.optOut();
         Beaconstat.optIn();
+        Beaconstat.optOut(context);
+        Beaconstat.optIn(context);
         Beaconstat.shutdown();
         assertFalse(Beaconstat.isOptedOut());
     }

@@ -97,6 +97,19 @@ class BeaconstatOptionsTest {
         assertTrue(h.warnings.any { it.contains("https") })
     }
 
+    @Test fun reconfiguringWithARejectedEndpointStopsSendingToTheOldOne() {
+        val core = h.configured()
+        core.track("before"); core.flush(); h.awaitIdle()
+        val seen = h.requests.size
+        assertTrue(seen > 0)
+        core.configure(PK, SECRET, h.options { allowInsecureEndpoint = false })
+        h.awaitIdle()
+        core.track("after"); core.flush(); h.scheduler.advanceBy(60_000)
+        h.awaitIdle()
+        assertEquals(seen, h.requests.size)
+        assertFalse(h.lifecycle.started)
+    }
+
     @Test fun anHttpEndpointWithTheOptInIsAccepted() {
         h.configured()
         assertFalse(h.requests.isEmpty())

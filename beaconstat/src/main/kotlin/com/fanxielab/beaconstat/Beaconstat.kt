@@ -13,12 +13,26 @@ public object Beaconstat {
     private val lock = Any()
     @Volatile private var core: BeaconstatCore? = null
     private val warnedUnconfigured = AtomicBoolean(false)
+    private var pendingConsent: Boolean? = null // guarded by lock: an opt-out/in made before any core exists
+
+    private fun coreFor(context: Context): BeaconstatCore = core ?: synchronized(lock) {
+        core ?: coreFactory(context.applicationContext ?: context).also { created ->
+            core = created
+            when (pendingConsent) {
+                true -> created.optOut()
+                false -> created.optIn()
+                null -> Unit
+            }
+            pendingConsent = null
+        }
+    }
 
     /** Builds the core on first [configure]. Tests swap it for one with fake dependencies. */
     internal var coreFactory: (Context) -> BeaconstatCore = { BeaconstatCore(CoreDeps.create(it)) }
 
     internal fun resetForTest() {
-        synchronized(lock) { core = null }
+        val old = synchronized(lock) { core.also { core = null; pendingConsent = null } }
+        old?.close()
         warnedUnconfigured.set(false)
         coreFactory = { BeaconstatCore(CoreDeps.create(it)) }
     }
@@ -37,10 +51,7 @@ public object Beaconstat {
         options: BeaconstatOptions = BeaconstatOptions(),
     ) {
         try {
-            val c = core ?: synchronized(lock) {
-                core ?: coreFactory(context.applicationContext ?: context).also { core = it }
-            }
-            c.configure(publicKey, hmacSecret, options)
+            coreFor(context).configure(publicKey, hmacSecret, options)
         } catch (e: Throwable) {
             if (e is VirtualMachineError) throw e
             Logger(false).warn("configure failed (${e.javaClass.simpleName}) — the SDK stays inert")
@@ -73,29 +84,68 @@ public object Beaconstat {
 
     /**
      * Stops all collection, deletes queued events and the local install id, and remembers the choice
-     * (also across restores from backup). Requires [configure] to have run in this process; before that
-     * the call has no effect, so call it after `configure`.
+     * (also across restores from backup).
+     *
+     * Before [configure], the choice is held in memory and applied when [configure] runs, so
+     * [isOptedOut] is already `true`; it is not written to disk until then. Use [optOut] with a
+     * `Context` to persist it immediately.
      */
     @JvmStatic
     public fun optOut() {
-        core?.optOut()
+        val c = core
+        if (c != null) c.optOut() else setPending(true)
     }
 
-    /** Resumes collection after [optOut]. Requires [configure] to have run in this process. */
+    /** Like [optOut], and persists the choice immediately, before [configure]. */
     @JvmStatic
-    public fun optIn() {
-        core?.optIn()
+    public fun optOut(context: Context) {
+        guardedCall { coreFor(context).optOut() }
     }
 
     /**
-     * Whether the user has opted out. A call to [optOut]/[optIn] is reflected immediately. The persisted
-     * choice from an earlier run is loaded on the SDK's own thread, because public calls never block on
-     * I/O, so this can read `false` for a few milliseconds after [configure] on a run where an opt-out
-     * is stored. Events are not collected in that window either way.
+     * Resumes collection after [optOut]. Before [configure], cancels a pending opt-out made in this
+     * process; it does not undo an opt-out stored from an earlier run unless called with a `Context`.
+     */
+    @JvmStatic
+    public fun optIn() {
+        val c = core
+        if (c != null) c.optIn() else setPending(false)
+    }
+
+    /** Like [optIn], and persists the choice immediately, before [configure]. */
+    @JvmStatic
+    public fun optIn(context: Context) {
+        guardedCall { coreFor(context).optIn() }
+    }
+
+    /**
+     * Whether the user has opted out. A call to [optOut]/[optIn] is reflected immediately, including
+     * one made before [configure]. The choice persisted by an earlier run is loaded on the SDK's own
+     * thread, because public calls never block on I/O, so this can read `false` for a few milliseconds
+     * after [configure] on a run where an opt-out is stored. Events are not collected in that window.
      */
     @JvmStatic
     public val isOptedOut: Boolean
-        get() = core?.isOptedOut ?: false
+        get() = core?.isOptedOut ?: synchronized(lock) { pendingConsent } ?: false
+
+    private fun setPending(optedOut: Boolean) {
+        val first = synchronized(lock) {
+            // Re-check: a core may have appeared while we waited for the lock.
+            core?.let { if (optedOut) it.optOut() else it.optIn(); return }
+            (pendingConsent == null).also { pendingConsent = optedOut }
+        }
+        if (first) {
+            Logger(true).debug { "opt-${if (optedOut) "out" else "in"} before configure() — applies when configure() runs; use optOut(context)/optIn(context) to persist it now" }
+        }
+    }
+
+    private inline fun guardedCall(block: () -> Unit) {
+        try {
+            block()
+        } catch (e: Throwable) {
+            if (e is VirtualMachineError) throw e
+        }
+    }
 
     /**
      * Records that the app was opened from [uri]. Only the scheme and lowercase host are sent, never the

@@ -23,6 +23,9 @@ internal interface CoreScheduler {
     fun execute(task: Runnable)
     fun schedule(delayMillis: Long, task: Runnable): Cancellable
     fun io(task: Runnable)
+
+    /** Stops accepting work once queued tasks have run. */
+    fun close() {}
 }
 
 /** Production scheduler: one daemon thread for the core, a small pool for HTTP (at most two calls in flight). */
@@ -39,6 +42,11 @@ internal class ExecutorCoreScheduler : CoreScheduler {
     }
 
     override fun io(task: Runnable) = network.execute(task)
+
+    override fun close() {
+        core.shutdown()
+        network.shutdown()
+    }
 
     private companion object {
         fun daemon(name: String) = ThreadFactory { r -> Thread(r, name).apply { isDaemon = true } }

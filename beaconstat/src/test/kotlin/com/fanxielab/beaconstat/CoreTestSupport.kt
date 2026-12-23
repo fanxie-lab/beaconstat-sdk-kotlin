@@ -80,7 +80,7 @@ internal class TestScheduler : CoreScheduler {
         synchronized(lock) { now = target }
     }
 
-    fun close() {
+    override fun close() {
         core.shutdownNow(); io.shutdownNow()
         core.awaitTermination(2, TimeUnit.SECONDS)
     }

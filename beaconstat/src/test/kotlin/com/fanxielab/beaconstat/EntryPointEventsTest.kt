@@ -19,6 +19,7 @@ class EntryPointEventsTest {
     private lateinit var h: CoreHarness
 
     @Before fun setUp() {
+        Beaconstat.resetForTest()
         h = CoreHarness(tmp.root)
         Beaconstat.coreFactory = { h.newCore() }
         Beaconstat.configure(h.context, PK, SECRET, h.options { batchSize = 10_000 })

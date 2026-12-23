@@ -1,6 +1,7 @@
 package com.fanxielab.beaconstat
 
 import org.junit.After
+import org.junit.Before
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -17,6 +18,8 @@ import okhttp3.mockwebserver.MockWebServer
 @RunWith(RobolectricTestRunner::class)
 class PublicApiSmokeTest {
     @get:Rule val tmp = TemporaryFolder()
+
+    @Before fun setUp() { Beaconstat.resetForTest() }
 
     @After fun tearDown() { Beaconstat.resetForTest() }
 
