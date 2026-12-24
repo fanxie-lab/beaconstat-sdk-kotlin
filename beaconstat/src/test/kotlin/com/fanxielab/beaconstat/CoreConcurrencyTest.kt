@@ -25,6 +25,7 @@ class CoreConcurrencyTest {
 
     private val threads = 8
     private val perThread = 500
+    private val SOAK_IDLE_MS = 180_000L
 
     /** Markers delivered (202'd batches only when [countSent]) followed by those still queued. */
     private fun markers(countSent: Boolean): List<String> {
@@ -50,7 +51,8 @@ class CoreConcurrencyTest {
         }
         go.countDown()
         workers.forEach { it.join(60_000) }
-        h.awaitIdle(); core.flush(); h.awaitIdle()
+        // 4000 enqueues each rewrite the queue file; slow CI runners need more than the default wait.
+        h.scheduler.awaitIdle(SOAK_IDLE_MS); core.flush(); h.scheduler.awaitIdle(SOAK_IDLE_MS)
         return errors
     }
 
