@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [1.0.0]
+## [1.0.0] - 2026-12-23
 
 First release. A Kotlin port of the Swift SDK 1.3: same wire contract, same numbers, same behaviour,
 for Android apps (minSdk 29).
